@@ -40,6 +40,7 @@
 
 // import functions
 import * as draw_svg from '../draw_bits_svg.js'; // SVG drawing functions for bit timing
+import { draw_mm, download_mm } from './draw_memory_map.js'; // SVG drawing of memory maps
 import * as m_can from './m_can.js';
 import * as x_can from './x_can_main.js';
 import * as x_canb from './x_canb_main.js';
@@ -61,7 +62,7 @@ let compactConfigMode = false; // false = normal view (view1), true = config vie
 let compactCurrentModule = 'CAN';
 
 // Application version shown next to the page title
-const APP_VERSION = 'V1.0.6';
+const APP_VERSION = 'V1.1.0';
 
 // initialize report verbosity object
 const reportVerbosity = {
@@ -180,6 +181,42 @@ function initEventListeners() {
   // Download combined BT diagram links
   document.getElementById('downloadBTsvg').addEventListener('click', (e) => { e.preventDefault(); downloadBTcombined('svg'); });
   document.getElementById('downloadBTpng').addEventListener('click', (e) => { e.preventDefault(); downloadBTcombined('png'); });
+
+  // Memory Map view options (checkboxes + scaling field below "Memory Map" headline)
+  // - 'proportional' and 'logarithmic' are mutually exclusive (none or one of them can be checked)
+  // - scaling field (logHeightPerDoubling) with +/- buttons, range MM_LOG_SCALE_MIN..MAX, step MM_LOG_SCALE_STEP
+  // - any change redraws the memory maps of the current reg object (no new register processing needed)
+  const cbMmProportional = document.getElementById('par_mm_proportional');
+  const cbMmLogarithmic = document.getElementById('par_mm_logarithmic');
+  const inMmLogScale = document.getElementById('par_mm_logScale');
+  const redrawMemoryMaps = () => displayMemoryMaps(reg, document.getElementById('BitTimingTable').offsetWidth);
+
+  // scaling field (incl. +/- buttons) is only visible if 'logarithmic' is checked
+  const mmLogScaleGroup = document.getElementById('par_mm_logScaleGroup');
+  const updateMmLogScaleVisibility = () => { mmLogScaleGroup.hidden = !cbMmLogarithmic.checked; };
+  updateMmLogScaleVisibility(); // initial state (browser may restore checkbox states on reload)
+
+  // mutual exclusion: checking one of them unchecks the other one
+  cbMmProportional.addEventListener('change', () => {
+    if (cbMmProportional.checked) cbMmLogarithmic.checked = false; // setting .checked fires no 'change' event
+    updateMmLogScaleVisibility();
+  });
+  cbMmLogarithmic.addEventListener('change', () => {
+    if (cbMmLogarithmic.checked) cbMmProportional.checked = false;
+    updateMmLogScaleVisibility();
+  });
+  for (const id of ['par_mm_boundaryLines', 'par_mm_proportional', 'par_mm_logarithmic']) {
+    document.getElementById(id).addEventListener('change', redrawMemoryMaps);
+  }
+
+  // scaling field: clamp value to range, then redraw
+  const setMmLogScale = (value) => {
+    inMmLogScale.value = clampMmLogScale(value);
+    redrawMemoryMaps();
+  };
+  document.getElementById('par_mm_logScaleMinus').addEventListener('click', () => setMmLogScale(clampMmLogScale(inMmLogScale.value) - MM_LOG_SCALE_STEP));
+  document.getElementById('par_mm_logScalePlus').addEventListener('click', () => setMmLogScale(clampMmLogScale(inMmLogScale.value) + MM_LOG_SCALE_STEP));
+  inMmLogScale.addEventListener('change', () => setMmLogScale(inMmLogScale.value)); // value typed in by user
 
   // HTML CLK_FREQ INPUT: Add event listener for the CAN clock frequency input field
   const clkFreqHtmlField = document.getElementById('par_clk_freq');
@@ -845,6 +882,78 @@ function displaySVGs(reg) {
 
   // Legend for Bit Timing Drawings
   draw_svg.drawBTLegend('DrawingBTLegend', document.getElementById('BitTimingTable').offsetWidth);
+
+  // Draw Memory Maps
+  displayMemoryMaps(reg, svgWidth);
+}
+
+// ===================================================================================
+// Memory Map: limits of scaling field for logarithmic mode (px per doubling of area size)
+const MM_LOG_SCALE_MIN = 10;
+const MM_LOG_SCALE_MAX = 1000;
+const MM_LOG_SCALE_STEP = 10;  // step of +/- buttons
+const MM_LOG_SCALE_DEFAULT = 10; // used if field contains no number
+
+// clamp value of scaling field to MM_LOG_SCALE_MIN..MAX (non-numbers => default)
+function clampMmLogScale(value) {
+  const v = parseFloat(value);
+  if (!Number.isFinite(v)) return MM_LOG_SCALE_DEFAULT;
+  return Math.min(MM_LOG_SCALE_MAX, Math.max(MM_LOG_SCALE_MIN, v));
+}
+
+// ===================================================================================
+// Display Memory Maps (reg.general.memoryMaps[]): one SVG + download links per map
+// - reg.general.memoryMaps[] is filled by the CAN module code (e.g. xs_can_mh.js), 0..n maps
+// - SVGs are created dynamically, because the number of maps depends on module/configuration
+// - section "Memory Map" is hidden if there is no map (e.g. X_CANB, or no data)
+function displayMemoryMaps(reg, svgWidth) {
+  const section = document.getElementById('MemoryMapSection');
+  const container = document.getElementById('MemoryMapContainer');
+  if (!section || !container) return;
+  container.replaceChildren(); // remove SVGs of previous run
+
+  const maps = (reg.general && Array.isArray(reg.general.memoryMaps)) ? reg.general.memoryMaps : [];
+  section.hidden = (maps.length === 0);
+
+  // user selected view options (checkboxes below "Memory Map" headline)
+  const cbBoundary = document.getElementById('par_mm_boundaryLines');
+  const cbProportional = document.getElementById('par_mm_proportional');
+  const cbLogarithmic = document.getElementById('par_mm_logarithmic');
+  const inLogScale = document.getElementById('par_mm_logScale');
+  const view = {
+    boundaryLines: cbBoundary ? cbBoundary.checked : true,
+    proportional: cbProportional ? cbProportional.checked : false,
+    logarithmic: cbLogarithmic ? cbLogarithmic.checked : false, // never together with proportional (see event listeners)
+    logHeightPerDoubling: inLogScale ? clampMmLogScale(inLogScale.value) : undefined // undefined => default of draw_mm()
+  };
+
+  maps.forEach((mm, i) => {
+    // SVG element for this map
+    const svgId = `DrawingMM${i}`;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('id', svgId);
+    container.appendChild(svg);
+
+    // download links below the SVG (same style as for CAN Bit Timing)
+    const links = document.createElement('div');
+    links.className = 'download-links';
+    for (const fmt of ['svg', 'png']) {
+      const a = document.createElement('a');
+      a.href = '#';
+      a.innerHTML = `&#x21E9; ${fmt.toUpperCase()}`;
+      a.addEventListener('click', (e) => { e.preventDefault(); download_mm(svgId, mm.name, fmt); });
+      links.appendChild(a);
+    }
+    container.appendChild(links);
+
+    // vertical space to the next map
+    const spacer = document.createElement('div');
+    spacer.className = 'inter-svg-spacing';
+    container.appendChild(spacer);
+
+    // draw the map (SVG must already be in the DOM, draw_mm() finds it by id)
+    draw_mm(svgId, mm, svgWidth, view);
+  });
 }
 
 // ===================================================================================

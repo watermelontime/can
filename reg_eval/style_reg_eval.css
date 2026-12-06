@@ -325,3 +325,16 @@
   background: #e0e0e0;
   color: #888;
 }
+
+/* Memory Map: scaling field (logarithmic mode) with +/- buttons */
+.mm-scale-input {
+  width: 4.5em;
+  font-size: 0.9em;
+  text-align: right;
+}
+.mm-scale-button {
+  min-width: 1.8em;
+  padding: 0 0.3em;
+  font-size: 0.9em;
+  cursor: pointer;
+}

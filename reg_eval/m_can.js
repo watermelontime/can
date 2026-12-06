@@ -8,6 +8,7 @@ import { getBits } from './help_functions.js';
 import { defineField } from './help_functions.js';
 import { sevC } from './help_functions.js';
 import { getBinaryLineData } from './help_functions.js';
+import { buildMemoryMapStruct } from './draw_memory_map.js'; // shared builder for graphical memory maps
 
 // TODO: IR and IE combined bit wise view: highlight enabled IR
 //       e.g. print vertically (instead of horizontally)
@@ -1941,26 +1942,25 @@ function procRegsPrtOther(reg) {
 // This function creates a memory map of the enabled M_CAN data structures in Message RAM,
 // sorts them by start address, and checks for overlaps/collisions.
 function checkMcanMessageRamMap(reg) {
-  // Helper to add a structure if enabled and address is present
-  function addStruct(name, enabled, startAddr, size, elemNum, elemSize) {
+  // Helper to add a structure (enabled => used array, disabled => unused array)
+  // Entry format (same as XS_CAN/X_CAN, used by buildMemoryMapStruct() in draw_memory_map.js):
+  //   sa = start address = first byte of the structure (byte address in Message RAM)
+  //   ea = end address   = last  byte of the structure (byte address, inclusive) = sa + size - 1
+  // description: optional, default = '<elemNum> × <elemSize> byte'
+  function addStruct(name, enabled, sa, size, elemNum, elemSize, description) {
+    const entry = {
+      name,
+      sa,
+      ea: sa + size - 1,
+      size,
+      elemNum,
+      elemSize,
+      description: description !== undefined ? description : `${elemNum} × ${elemSize} byte`
+    };
     if (enabled) {
-      memMapUsedArray.push({
-        name,
-        startAddr,
-        endAddr: startAddr + size - 1,
-        size,
-        elemNum,
-        elemSize
-      });
+      memMapUsedArray.push(entry);
     } else {
-      memMapUnUsedArray.push({
-        name,
-        startAddr,
-        endAddr: startAddr + size - 1,
-        size,
-        elemNum,
-        elemSize
-      });
+      memMapUnUsedArray.push(entry);
     }
   }
 
@@ -1972,53 +1972,53 @@ function checkMcanMessageRamMap(reg) {
   // --- Standard ID Filter List ---
   if (reg.SIDFC && reg.SIDFC.fields) {
     const enabled = (reg.SIDFC.fields.LSS.value > 0);
-    const startAddr = reg.SIDFC.fields.FLSSA.value << 2;
+    const sa = reg.SIDFC.fields.FLSSA.value << 2;
     const elemNum = reg.SIDFC.fields.LSS.value;
     const elemSize = 4;
     const size = reg.SIDFC.fields.LSS.value * elemSize;
-  addStruct("STD Filter", enabled, startAddr, size, elemNum, elemSize);
+  addStruct("STD Filter", enabled, sa, size, elemNum, elemSize);
   }
 
   // --- Extended ID Filter List ---
   if (reg.XIDFC && reg.XIDFC.fields) {
     const enabled = (reg.XIDFC.fields.LSE.value > 0);
-    const startAddr = reg.XIDFC.fields.FLESA.value << 2;
+    const sa = reg.XIDFC.fields.FLESA.value << 2;
     const elemNum = reg.XIDFC.fields.LSE.value;
     const elemSize = 8;
     const size = reg.XIDFC.fields.LSE.value * elemSize;
-    addStruct("EXT Filter", enabled, startAddr, size, elemNum, elemSize);
+    addStruct("EXT Filter", enabled, sa, size, elemNum, elemSize);
   }
 
   // --- RX FIFO 0 ---
   if (reg.RXF0C && reg.RXF0C.fields) {
     const enabled = (reg.RXF0C.fields.F0S.value > 0);
-    const startAddr = reg.RXF0C.fields.F0SA.value << 2;
+    const sa = reg.RXF0C.fields.F0SA.value << 2;
     const elemNum = reg.RXF0C.fields.F0S.value;
     let elemSize = 4; // default: 2 bytes (header+data)
     if (reg.RXESC && reg.RXESC.fields) {
       elemSize = 8 + decodeConfiguredDataFieldSizeInByte(reg.RXESC.fields.F0DS.value); // 8 bytes header + data
     }
     const size = reg.RXF0C.fields.F0S.value * elemSize;
-    addStruct("RX FIFO 0", enabled, startAddr, size, elemNum, elemSize);
+    addStruct("RX FIFO 0", enabled, sa, size, elemNum, elemSize);
   }
 
   // --- RX FIFO 1 ---
   if (reg.RXF1C && reg.RXF1C.fields) {
     const enabled = (reg.RXF1C.fields.F1S.value > 0);
-    const startAddr = reg.RXF1C.fields.F1SA.value << 2;
+    const sa = reg.RXF1C.fields.F1SA.value << 2;
     const elemNum = reg.RXF1C.fields.F1S.value;
     let elemSize = 4; // default: 2 bytes (header+data)
     if (reg.RXESC && reg.RXESC.fields) {
       elemSize = 8 + decodeConfiguredDataFieldSizeInByte(reg.RXESC.fields.F1DS.value);
     }
     const size = reg.RXF1C.fields.F1S.value * elemSize;
-    addStruct("RX FIFO 1", enabled, startAddr, size, elemNum, elemSize);
+    addStruct("RX FIFO 1", enabled, sa, size, elemNum, elemSize);
   }
 
   // --- RX dedicated Buffer ---
   if (reg.RXBC && reg.RXBC.fields) {
     const enabled = (reg.RXBC.fields.RBSA.value > 0); // HINT: Assume it to be enabled if Address != 0
-    const startAddr = reg.RXBC.fields.RBSA.value << 2;
+    const sa = reg.RXBC.fields.RBSA.value << 2;
     // Number of RX buffers = sum of NDAT1/2 bits set, but spec: up to 64
     let elemNum = 1; // not configured in M_CAN; this is indirectly configured via the target in the RX filters
     let elemSize = 0; // default: 2 bytes (header+data)
@@ -2026,13 +2026,14 @@ function checkMcanMessageRamMap(reg) {
       elemSize = 8 + decodeConfiguredDataFieldSizeInByte(reg.RXESC.fields.RBDS.value);
     }
     const size = elemNum * elemSize;
-    addStruct(RxBufferName, enabled, startAddr, size, elemNum, elemSize);
+    // size unknown (number of elements configured indirectly via RX filters) => 1 element assumed
+    addStruct(RxBufferName, enabled, sa, size, elemNum, elemSize, `size unknown, 1 × ${elemSize} byte assumed`);
   }
 
   // --- TX dedicated Buffer ---
   if (reg.TXBC && reg.TXBC.fields) {
     const enabled = (reg.TXBC.fields.NDTB.value > 0);
-    const startAddr = reg.TXBC.fields.TBSA.value << 2;
+    const sa = reg.TXBC.fields.TBSA.value << 2;
     // Number of TX buffers = NDTB
     const elemNum = reg.TXBC.fields.NDTB.value;
     let elemSize = 0;
@@ -2040,7 +2041,7 @@ function checkMcanMessageRamMap(reg) {
       elemSize = 8 + decodeConfiguredDataFieldSizeInByte(reg.TXESC.fields.TBDS.value);
     }
     const size = elemNum * elemSize;
-    addStruct("TX Buffer ded.", enabled, startAddr, size, elemNum, elemSize);
+    addStruct("TX Buffer ded.", enabled, sa, size, elemNum, elemSize);
   }
 
   // --- TX FIFO/Queue ---
@@ -2052,24 +2053,34 @@ function checkMcanMessageRamMap(reg) {
     if (reg.TXESC && reg.TXESC.fields) {
       elemSize = 8 + decodeConfiguredDataFieldSizeInByte(reg.TXESC.fields.TBDS.value);
     }
-    const startAddr = (reg.TXBC.fields.TBSA.value << 2) + (reg.TXBC.fields.NDTB.value * elemSize); // Start after dedicated buffers
+    const sa = (reg.TXBC.fields.TBSA.value << 2) + (reg.TXBC.fields.NDTB.value * elemSize); // Start after dedicated buffers
 
     const size = elemNum * elemSize;
-    addStruct("TX FIFO/Queue", enabled, startAddr, size, elemNum, elemSize);
+    addStruct("TX FIFO/Queue", enabled, sa, size, elemNum, elemSize);
   }
 
   // --- TX Event FIFO ---
   if (reg.TXEFC && reg.TXEFC.fields) {
     const enabled = (reg.TXEFC.fields.EFS.value > 0);
-    const startAddr = reg.TXEFC.fields.EFSA.value << 2;
+    const sa = reg.TXEFC.fields.EFSA.value << 2;
     const elemNum = reg.TXEFC.fields.EFS.value;
     const elemSize = 8; // Each event is 8 bytes
     const size = elemNum * elemSize;
-    addStruct("TX Event FIFO", enabled, startAddr, size, elemNum, elemSize);
+    addStruct("TX Event FIFO", enabled, sa, size, elemNum, elemSize);
   }
 
   // Sort by start address
-  memMapUsedArray.sort((a, b) => a.startAddr - b.startAddr);
+  memMapUsedArray.sort((a, b) => a.sa - b.sa);
+
+  // Graphical memory map (drawn by draw_mm() in draw_memory_map.js via displayMemoryMaps() in script_main.js)
+  // - only enabled structures (memMapUsedArray) are drawn
+  // - entries (incl. names and descriptions) are created by addStruct() => shared builder only assigns the drawing properties
+  // - draw_mm() adds the gaps and determines the overlaps itself
+  // - Message RAM (MRAM) uses 16 bit byte addresses
+  if (!reg.general) reg.general = {}; // safety: reg.general normally created in script_main.js
+  reg.general.memoryMaps = [];        // list of memoryMapStructs (M_CAN: only MRAM)
+  const mramMap = buildMemoryMapStruct('MRAM', 'm_can_mram', 16, memMapUsedArray);
+  if (mramMap.area.length) reg.general.memoryMaps.push(mramMap); // only if there is something to draw
 
   // generate reports
   reg.memmap = {};
@@ -2079,13 +2090,13 @@ function checkMcanMessageRamMap(reg) {
   let mapReport = "Message RAM Memory Map:";
   for (const s of memMapUsedArray) {
     if (s.name !== RxBufferName){
-      mapReport += `\n${(s.name).padEnd(14)}: 0x${s.startAddr.toString(16).toUpperCase().padStart(4, "0")} - 0x${s.endAddr.toString(16).toUpperCase().padStart(4, "0")}` +
+      mapReport += `\n${(s.name).padEnd(14)}: 0x${s.sa.toString(16).toUpperCase().padStart(4, "0")} - 0x${s.ea.toString(16).toUpperCase().padStart(4, "0")}` +
                    ` (${s.size.toString().padStart(4, " ")} byte)` +
                    ` elemNum=${s.elemNum.toString().padStart(2, " ")},` +
                    ` elemSize=${s.elemSize.toString().padStart(2, " ")} byte`;
     } else {
       // dedicated RX buffer => number of elements are implicitely configured via RX Filters that point to RX Buffers
-      mapReport += `\n${(s.name).padEnd(14)}: 0x${s.startAddr.toString(16).toUpperCase().padStart(4, "0")} - 0x????` +
+      mapReport += `\n${(s.name).padEnd(14)}: 0x${s.sa.toString(16).toUpperCase().padStart(4, "0")} - 0x????` +
                    ` ( ??? byte)` +
                    ` elemNum=??,` +
                    ` elemSize=${s.elemSize.toString().padStart(2, " ")} byte`;
@@ -2123,9 +2134,9 @@ function checkMcanMessageRamMap(reg) {
   for (let i = 0; i < memMapUsedArray.length - 1; i++) {
     const a = memMapUsedArray[i];
     const b = memMapUsedArray[i + 1];
-    if (a.endAddr >= b.startAddr) {
-      collisionReport += `Collision: ${a.name} [0x${a.startAddr.toString(16).toUpperCase().padStart(6, "0")}-0x${a.endAddr.toString(16).toUpperCase().padStart(6, "0")}] overlaps with ` +
-                                    `${b.name} [0x${b.startAddr.toString(16).toUpperCase().padStart(6, "0")}-0x${b.endAddr.toString(16).toUpperCase().padStart(6, "0")}]\n`;
+    if (a.ea >= b.sa) {
+      collisionReport += `Collision: ${a.name} [0x${a.sa.toString(16).toUpperCase().padStart(6, "0")}-0x${a.ea.toString(16).toUpperCase().padStart(6, "0")}] overlaps with ` +
+                                    `${b.name} [0x${b.sa.toString(16).toUpperCase().padStart(6, "0")}-0x${b.ea.toString(16).toUpperCase().padStart(6, "0")}]\n`;
     }
   }
   

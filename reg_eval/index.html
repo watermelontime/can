@@ -245,6 +245,26 @@
             </tr>
           </tbody>
         </table>
+
+        <!-- Memory Map Drawings (SVGs created dynamically from reg.general.memoryMaps) -->
+        <div id="MemoryMapSection" hidden>
+          <h3>Memory Map</h3>
+          <div class="inline-control report-filters" role="group" aria-label="Memory map options">
+            <label><input type="checkbox" id="par_mm_boundaryLines" checked /> boundary</label>
+            <!-- proportional and logarithmic are mutually exclusive (handled in script_main.js) -->
+            <label><input type="checkbox" id="par_mm_logarithmic" /> log</label>
+            <!-- scaling of logarithmic mode: px per doubling of area size, range 10..1000, step 10 -->
+            <!-- hidden while 'log' is unchecked (shown/hidden in script_main.js) -->
+            <span id="par_mm_logScaleGroup" hidden>
+              <button type="button" id="par_mm_logScaleMinus" class="mm-scale-button" aria-label="decrease logarithmic scaling">&minus;</button>
+              <input type="number" id="par_mm_logScale" class="mm-scale-input" value="10" min="10" max="1000" step="10"
+                aria-label="logarithmic scaling (px per doubling of area size)" title="logarithmic scaling: px per doubling of area size" />
+              <button type="button" id="par_mm_logScalePlus" class="mm-scale-button" aria-label="increase logarithmic scaling">+</button>
+            </span>
+            <label><input type="checkbox" id="par_mm_proportional" /> proportional</label>
+          </div>
+          <div id="MemoryMapContainer"></div>
+        </div>
       </div>
 
       <!-- Column 2: Register Values -->

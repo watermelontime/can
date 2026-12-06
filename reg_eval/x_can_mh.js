@@ -5,6 +5,7 @@ import { getBits } from './help_functions.js';
 import { defineField } from './help_functions.js';
 import { sevC } from './help_functions.js';
 import { getBinaryLineData } from './help_functions.js';
+import { buildMemoryMapStruct } from './draw_memory_map.js'; // shared builder for graphical memory maps
 
 // ===================================================================================
 // MH Global registers: VERSION, MH_CTRL, MH_CFG (detailed decoding)
@@ -1912,10 +1913,10 @@ export function procRegsMhDebugCtrlStat(reg) {
 export function buildLMEMMemoryMap(reg) {
   const dash = '-';
   const hex8 = (v) => `0x${((v >>> 0) & 0xFFFFFFFF).toString(16).toUpperCase().padStart(8,'0')}`;
-  const hex5 = (v) => `0x${(((v >>> 0) & 0xFFFFF)).toString(16).toUpperCase().padStart(5,'0')}`;
+  const hex4 = (v) => `0x${(v >>> 0).toString(16).toUpperCase().padStart(4,'0')}`; // 16-bit LMEM byte address (not masked: addresses > 0xFFFF stay visible)
   const fmt = (v) => (v === undefined || v === null ? dash : v);
 
-  // Columns and row builders (LMEM uses 20-bit address space formatting similar to XS_CAN)
+  // Columns and row builders (LMEM uses 16-bit byte addresses)
   const mapCols = { name: 12, sa: 12, ea: 12, size: 12 };
   const memMapHeader = () => [
     'LMEM Memory Map\n' +
@@ -1927,8 +1928,8 @@ export function buildLMEMMemoryMap(reg) {
   ];
   const entryLineLmem = (n, s, e, sz) => (
     n.padEnd(mapCols.name) +
-    (s !== undefined ? hex5(s) : dash).padEnd(mapCols.sa) +
-    (e !== undefined ? hex5(e) : dash).padEnd(mapCols.ea) +
+    (s !== undefined ? hex4(s) : dash).padEnd(mapCols.sa) +
+    (e !== undefined ? hex4(e) : dash).padEnd(mapCols.ea) +
     (sz !== undefined ? `${sz.toString(10).padStart(6)} byte` : dash).padEnd(mapCols.size)
   );
 
@@ -1956,13 +1957,14 @@ export function buildLMEMMemoryMap(reg) {
     const rxFiltEA_min = rxFiltSA + bytesMin - 1; // last byte (min)
     const rxFiltEA_max = rxFiltSA + bytesMax - 1; // last byte (max)
     const rxFiltSizeMin = rxFiltEA_min - rxFiltSA + 1;
-    entries.push({ name: 'Filters', sa: rxFiltSA, ea: rxFiltEA_min, size: rxFiltSizeMin, _filtersMaxEa: rxFiltEA_max });
+    entries.push({ name: 'Filters', sa: rxFiltSA, ea: rxFiltEA_min, size: rxFiltSizeMin, _filtersMaxEa: rxFiltEA_max,
+                   description: '1 comparison per Filter assumed' });
   }
 
   // 2) TXFQ Descriptors in LMEM
   // Base: TX_DESC_MEM_ADD.FQ_BASE_ADDR (16-bit byte address)
   const txDescAdd = rb('TX_DESC_MEM_ADD');
-  const txFqBase = bits(txDescAdd, 15, 0);
+  const txFqBase = bits(txDescAdd, 15, 0); // 
   const txFqSA = txFqBase !== undefined ? (txFqBase) : undefined;
   // Enabled mask: TX_FQ_CTRL2.ENABLE (any bit set means TXFQ used)
   const txFqCtrl2 = rb('TX_FQ_CTRL2');
@@ -1980,14 +1982,14 @@ export function buildLMEMMemoryMap(reg) {
   const txFqBytes = txFqCount > 0 ? (txFqCount * 2 * 32) >>> 0 : 0; // 2 descriptors/FIFO, 32 bytes/descriptor
   if (txFqSA !== undefined && txFqBytes > 0 && txFqEnableMask !== undefined && txFqEnableMask !== 0) {
     const txFqEA = txFqSA + txFqBytes - 1;
-    entries.push({ name: 'TXFQ', sa: txFqSA, ea: txFqEA, size: txFqBytes });
+    entries.push({ name: 'TXFQ', sa: txFqSA, ea: txFqEA, size: txFqBytes, description: `TXFQ descriptors (${txFqCount} FIFOs)` });
   }
 
   // 3) TXPQ Descriptors in LMEM
-  // Base: TX_DESC_MEM_ADD.PQ_BASE_ADDR (16-bit word address => bytes = <<2)
+  // Base: TX_DESC_MEM_ADD.PQ_BASE_ADDR (16-bit byte address)
   const txPqBase = bits(txDescAdd, 31, 16);
   const txPqSA = txPqBase !== undefined ? (txPqBase) : undefined;
-  // Slots that place descriptors in LMEM: TX_PQ_CTRL2.ENABLE mask: The highest enabledbit index defines the neede memory space
+  // Slots that place descriptors in LMEM: TX_PQ_CTRL2.ENABLE mask: The highest enabledbit index defines the needed memory space
   const txPqCtrl2 = rb('TX_PQ_CTRL2');
   const txPqEnableMask = bits(txPqCtrl2, 31, 0) >>> 0; // convert to unsigned via >>> 0, to prevent negative numbers in printout
   const highestBitIndex = (mask) => {
@@ -2004,11 +2006,22 @@ export function buildLMEMMemoryMap(reg) {
   const txPqBytes = ((txPqDescriptors > 0) && (txPqEnableMask !== undefined && txPqEnableMask !== 0)) ? (txPqDescriptors * 32) >>> 0 : 0; // assume 32 bytes/descriptor region
   if (txPqSA !== undefined && txPqBytes > 0 && (txPqEnableMask !== undefined && txPqEnableMask !== 0)) {
     const txPqEA = txPqSA + txPqBytes - 1;
-    entries.push({ name: 'TXPQ', sa: txPqSA, ea: txPqEA, size: txPqBytes });
+    entries.push({ name: 'TXPQ', sa: txPqSA, ea: txPqEA, size: txPqBytes, description: `TXPQ descriptors (${txPqDescriptors} slots)` });
   }
 
   // Sort entries by start address and detect overlaps
   entries.sort((a, b) => (a.sa ?? 0) - (b.sa ?? 0));
+
+  // Graphical memory map (drawn by draw_mm() in draw_memory_map.js via displayMemoryMaps() in script_main.js)
+  // draw_mm() adds the gaps and determines the overlaps itself => only the real areas are passed here
+  if (!reg.general) reg.general = {}; // safety: reg.general normally created in script_main.js
+  reg.general.memoryMaps = [];        // list of memoryMapStructs (X_CAN: only LMEM)
+  // entries (incl. names and descriptions) are created above => shared builder only assigns the drawing properties
+  // LMEM uses 16 bit byte addresses
+  const lmemMap = buildMemoryMapStruct('LMEM', 'x_can_lmem', 16, entries);
+  if (lmemMap.area.length) reg.general.memoryMaps.push(lmemMap); // only if there is something to draw
+
+  // Check for overlaps (only for the real areas, not the gaps)
   const overlapErrors = [];
   for (let i = 1; i < entries.length; i++) {
     const prev = entries[i - 1];
@@ -2016,7 +2029,7 @@ export function buildLMEMMemoryMap(reg) {
     if (prev && cur && prev.ea !== undefined && cur.sa !== undefined && cur.ea !== undefined) {
       if (cur.sa <= prev.ea) {
         overlapErrors.push(
-          `LMEM overlap detected: ${prev.name} [${hex5(prev.sa)} - ${hex5(prev.ea)}] overlaps with ${cur.name} [${hex5(cur.sa)} - ${hex5(cur.ea)}]`
+          `LMEM overlap detected: ${prev.name} [${hex4(prev.sa)} - ${hex4(prev.ea)}] overlaps with ${cur.name} [${hex4(cur.sa)} - ${hex4(cur.ea)}]`
         );
       }
     }
@@ -2028,11 +2041,11 @@ export function buildLMEMMemoryMap(reg) {
   let prevEnd;
   for (const it of entries) {
     if (prevEnd !== undefined && it.sa !== undefined && it.sa > (prevEnd + 1)) {
-      lines.push(entryLineLmem('- GAP -', prevEnd + 1, it.sa, (it.sa - (prevEnd + 1))));
+      lines.push(entryLineLmem('- GAP -', prevEnd + 1, it.sa - 1, (it.sa - (prevEnd + 1)))); // gap: 1 byte after previous end ... 1 byte before current start
     }
     lines.push(entryLineLmem(it.name, it.sa, it.ea, it.size));
     if (it.name === 'Filters' && it._filtersMaxEa !== undefined) {
-      lines[lines.length - 1] += ` (max. End byte ${hex5(it._filtersMaxEa)} if 2 Comparisons/Filter)`;
+      lines[lines.length - 1] += ` (max. End byte ${hex4(it._filtersMaxEa)} if 2 Comparisons/Filter)`;
     }
     prevEnd = (it.ea !== undefined ? it.ea : prevEnd);
   }

@@ -3,6 +3,7 @@
 // XS_CAN: MH register decoding
 import { getBits, defineField } from './help_functions.js';
 import { sevC } from './help_functions.js';
+import { buildMemoryMapStruct } from './draw_memory_map.js'; // shared builder for graphical memory maps
 
 // ===================================================================================
 // MH Global registers: VERSION, MH_CTRL, MH_CFG (detailed decoding)
@@ -396,7 +397,7 @@ export function procRegsMhTXFQ(reg) {
            `[${f.MAX_ELEM_SIZE.name_short}] ${f.MAX_ELEM_SIZE.name_long} = ${f.MAX_ELEM_SIZE.value} x 64 byte (${maxElemBytes} bytes) (In FMM enough for: FD with ${fmmFdMaxPayload} bytes payload, or XL with ${fmmXlMaxPayload} bytes payload)`
     });
 
-    // Check if CTM is enabled and max Elements size is > 2
+    // Check 1:  If CTM is enabled and max Elements size is > 2
     if (('MH_CFG' in reg) && (reg.MH_CFG.fields !== undefined)) {
       const ctmEnabled = reg.MH_CFG.fields.CTME.value === 1;
       if (ctmEnabled && (f.MAX_ELEM_SIZE.value > 2)) {
@@ -406,6 +407,27 @@ export function procRegsMhTXFQ(reg) {
         });
       }
     } 
+
+    // Check 2: Check if max element size is > TXFQ size (EA-SA)
+    // TXFQ size = EA - SA + 4 byte (EA addresses the last 32 bit word of the TXFQ, same as in Queues Summary)
+    // => one element of max. size must fit into the TXFQ
+    if (('TXFQ_LMEM_SA' in reg) && (reg.TXFQ_LMEM_SA.fields !== undefined) &&
+        ('TXFQ_LMEM_EA' in reg) && (reg.TXFQ_LMEM_EA.fields !== undefined)) {
+      const txfqSaByte = reg.TXFQ_LMEM_SA.fields.ADD.value << 6; // 64-byte aligned
+      const txfqEaByte = reg.TXFQ_LMEM_EA.fields.ADD.value << 6; // 64-byte aligned
+      if (txfqEaByte >= txfqSaByte) { // only meaningful for a valid address range
+        const txfqSizeByte = txfqEaByte - txfqSaByte + 4;
+        if (maxElemBytes > txfqSizeByte) {
+          reg.TXFQ_CFG.report.push({
+            severityLevel: sevC.error,
+            msg: `TXFQ_CFG: Max TX Element size (${maxElemBytes} byte) is larger than the TXFQ size (${txfqSizeByte} byte = EA - SA + 4 = ` +
+                 `0x${txfqEaByte.toString(16).toUpperCase().padStart(5,'0')} - 0x${txfqSaByte.toString(16).toUpperCase().padStart(5,'0')} + 4). ` +
+                 `An element of max. size does not fit into the TXFQ.`
+          });
+        }
+      }
+    }
+
   } // TXFQ_CFG
 
   // === TXFQ_WPTR: TXFQ Write Pointer register ========================
@@ -1335,7 +1357,7 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
   let smemRows = []; // SMEM Memory Map entries (only in CTM)
 
   // Helpers for memory map building
-  const mapCols = { name: 10, sa: 12, ea: 10, size: 11};
+  const mapCols = { name: 12, sa: 12, ea: 12, size: 11}; // name: 12 => 'not usable' (10 chars) + space; sa/ea: 12 => 32 bit SMEM address (10 chars) + space
   const memMapHeader = (title) => [
     title + ((ctme === 1) ? ' (CTM active)' : ' (FMM active)') + '\n' +
     'Name'.padEnd(mapCols.name) +
@@ -1362,6 +1384,20 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
   const lmemSA = lmemProt !== undefined ? (bits(lmemProt, 15,  0) << 2) : (0x0000 << 2); // if undefined assume full LMEM
   const lmemEA = lmemProt !== undefined ? (bits(lmemProt, 31, 16) << 2) : (0xFFFF << 2); // if undefined assume full LMEM
 
+  // Helper: 'not usable' area after TXFQ/RXFQ0/RXFQ1
+  // EA of these queues addresses the last 32 bit word in a 64 byte block
+  // => rest of this 64 byte block (EA+4 ... next 64 byte boundary - 1) cannot be used by other areas
+  // eaLast: last byte of EA-word (EA + 3); returns undefined if eaLast is undefined
+  const notUsableEntry = (queueName, eaLast) => {
+    if (eaLast === undefined) return undefined;
+    const sa = eaLast + 1;   // EA + 4 (first byte after EA-word)
+    const ea = eaLast | 0x3F; // last byte before next 64 byte boundary
+    if (ea < sa) return undefined;
+    return { name: 'not usable', sa: sa, ea: ea, size: ea - sa + 1,
+             notUsable: true,
+             description: `rest of last 64 byte block of ${queueName}` };
+  };
+
   // Collect LMEM entries
   const lmemEntries = [];
   // Filters (enabled if FE_NUM > 0)
@@ -1372,49 +1408,66 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
   const feNum = bits(rxFiltCfg, 6, 0) ?? 0;
   if (rxFiltSA !== undefined && feNum > 0) {
     const roundUp4 = Math.ceil(feNum / 4) * 4; // bytes
-    const bytesMin = roundUp4 + (feNum * 8);   // 2 comparisons => min
+    const bytesMin = roundUp4 + (feNum * 8);   // 1 comparison => min
     const bytesMax = roundUp4 + (feNum * 16);  // 2 comparisons/filter => max
     const rxFiltEA_min = rxFiltSA + bytesMin - 1; // last byte
     const rxFiltEA_max = rxFiltSA + bytesMax - 1; // last byte
     const rxFiltSizeMin = rxFiltEA_min - rxFiltSA + 1;
-    lmemEntries.push({ name: 'Filters', sa: rxFiltSA, ea: rxFiltEA_min, size: rxFiltSizeMin, _filtersMaxEa: rxFiltEA_max });
+    lmemEntries.push({ name: 'Filters', sa: rxFiltSA, ea: rxFiltEA_min, size: rxFiltSizeMin, _filtersMaxEa: rxFiltEA_max,
+                       description: '1 comparison per Filter assumed' });
   }
   // TXFQ (enabled via MH_CFG)
   if (enTXFQ === 1 && txfq_sa_b !== undefined) {
     const txfqEaLast = txfq_ea_b !== undefined ? (txfq_ea_b + 3) : undefined; // last byte of EA-word
-    lmemEntries.push({ name: 'TXFQ', sa: txfq_sa_b, ea: txfqEaLast, size: txfq_totalB });
+    lmemEntries.push({ name: 'TXFQ', sa: txfq_sa_b, ea: txfqEaLast, size: txfq_totalB, description: 'TX FIFO Queue' });
+    const txfqNotUsable = notUsableEntry('TXFQ', txfqEaLast);
+    if (txfqNotUsable) lmemEntries.push(txfqNotUsable);
   }
   // TXPQ (enabled via MH_CFG)
   if (enTXPQ === 1 && txpq_sa_b !== undefined) {
     const txpqEaLast = txpq_ea_b !== undefined ? (txpq_ea_b - 1) : undefined; // computed end = last byte
-    lmemEntries.push({ name: 'TXPQ', sa: txpq_sa_b, ea: txpqEaLast, size: txpq_totalB });
+    lmemEntries.push({ name: 'TXPQ', sa: txpq_sa_b, ea: txpqEaLast, size: txpq_totalB, description: 'TX Priority Queue' });
   }
   // TEFQ (enabled via MH_CFG)
   if (enTEFQ === 1 && tefq_sa_b !== undefined) {
     const tefqEaLast = (tefq_totalB !== undefined ? (tefq_sa_b + tefq_totalB - 1) : undefined);
-    lmemEntries.push({ name: 'TEFQ', sa: tefq_sa_b, ea: tefqEaLast, size: tefq_totalB });
+    lmemEntries.push({ name: 'TEFQ', sa: tefq_sa_b, ea: tefqEaLast, size: tefq_totalB, description: 'TX Event FIFO Queue' });
   }
   // CTB (only meaningful in CTM)
   const ctbReg = rb('CTB_LMEM');
   const ctbSAf = bits(ctbReg, 17, 6);
   const ctbSA = ctbSAf !== undefined ? (ctbSAf << 6) : undefined;
   if (ctme === 1 && ctbSA !== undefined) {
-    lmemEntries.push({ name: 'CTB', sa: ctbSA, ea: ctbSA + 127, size: 128 });
+    lmemEntries.push({ name: 'CTB', sa: ctbSA, ea: ctbSA + 127, size: 128, description: 'Cut-Through Buffer' });
   }
   // RXFQ0/1 belong to LMEM only in FMM (and only if enabled)
   if (ctme === 0) {
     if (enRXFQ0 === 1 && r0_sa_b !== undefined) {
       const r0EaLast = r0_ea_b !== undefined ? (r0_ea_b + 3) : undefined; // last byte EA-word
-      lmemEntries.push({ name: 'RXFQ0', sa: r0_sa_b, ea: r0EaLast, size: r0_totalB });
+      lmemEntries.push({ name: 'RXFQ0', sa: r0_sa_b, ea: r0EaLast, size: r0_totalB, description: 'RX FIFO Queue 0' });
+      const r0NotUsable = notUsableEntry('RXFQ0', r0EaLast);
+      if (r0NotUsable) lmemEntries.push(r0NotUsable);
     }
     if (enRXFQ1 === 1 && r1_sa_b !== undefined) {
       const r1EaLast = r1_ea_b !== undefined ? (r1_ea_b + 3) : undefined; // last byte EA-word
-      lmemEntries.push({ name: 'RXFQ1', sa: r1_sa_b, ea: r1EaLast, size: r1_totalB });
+      lmemEntries.push({ name: 'RXFQ1', sa: r1_sa_b, ea: r1EaLast, size: r1_totalB, description: 'RX FIFO Queue 1' });
+      const r1NotUsable = notUsableEntry('RXFQ1', r1EaLast);
+      if (r1NotUsable) lmemEntries.push(r1NotUsable);
     }
   }
 
   // Sort by start address
   lmemEntries.sort((a, b) => (a.sa ?? 0) - (b.sa ?? 0));
+
+  // Graphical memory maps (drawn by draw_mm() in draw_memory_map.js)
+  if (!reg.general) reg.general = {}; // safety: reg.general normally created in script_main.js
+  reg.general.memoryMaps = [];        // create list of memoryMapStructs, drawn by displayMemoryMaps() in script_main.js
+  // Build LMEM map structure for graphical display (structure that is consumed by draw_mm() in draw_memory_map.js)
+  // draw_mm() will: (a) add the gaps automatically and (b) will find overlaps automatically.
+  // LMEM map parameters: title shows operating mode (CTM/FMM), file base name for download, 18 bit LMEM address width
+  const lmemMap = buildMemoryMapStruct(`LMEM (${ctme === 1 ? 'CTM' : 'FMM'})`, 'xs_can_lmem', 18, lmemEntries);
+  // only add the map if it contains at least one area (otherwise nothing to draw)
+  if (lmemMap.area.length) reg.general.memoryMaps.push(lmemMap);
 
   // Detect overlaps in LMEM entries (using last-byte semantics)
   const lmemOverlapErrors = [];
@@ -1440,7 +1493,7 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
     if (lmemProt === undefined) {
       lmemRows[lmemRows.length - 1] += ' (register undefined: max. LMEM size assumed (256 kbyte))';
     }
-    let prevEnd = lmemSA; // start gaps from LMEM start if available
+    let prevEnd = lmemSA - 1; // "last byte before LMEM start" => first gap starts at lmemSA
     for (const it of lmemEntries) {
       if (prevEnd !== undefined && it.sa !== undefined && it.sa > (prevEnd + 1)) {
         lmemRows.push(entryLineLmem('- GAP -', prevEnd + 1, it.sa - 1, ((it.sa - 1)-(prevEnd + 1)+1))); // gap starts 1 byte after previoous, and ends 1 byte before current start
@@ -1451,8 +1504,9 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
       }
       prevEnd = (it.ea !== undefined ? it.ea : prevEnd);
     }
-    if (prevEnd !== undefined && lmemEA !== undefined && lmemEA > (prevEnd + 1)) {
-      lmemRows.push(entryLineLmem('- GAP -', prevEnd + 1, lmemEA - 1, (lmemEA - (prevEnd + 1)))); // final gap
+    // final gap: 1 byte after end of last area ... last byte of LMEM (lmemEaLast = last byte of EA-word)
+    if (prevEnd !== undefined && lmemEaLast !== undefined && lmemEaLast > prevEnd) {
+      lmemRows.push(entryLineLmem('- GAP -', prevEnd + 1, lmemEaLast, (lmemEaLast - prevEnd))); // final gap
     }
   }
 
@@ -1463,14 +1517,23 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
     if (enRXFQ0 === 1 && r0_sa_b !== undefined) {
       const r0EaLast = r0_ea_b !== undefined ? (r0_ea_b + 3) : undefined; // last byte of EA-word
       const r0Size = (r0_totalB !== undefined ? r0_totalB : (r0EaLast !== undefined && r0_sa_b !== undefined ? (r0EaLast - r0_sa_b + 1) : undefined));
-      smemEntries.push({ name: 'RXFQ0', sa: r0_sa_b, ea: r0EaLast, size: r0Size });
+      smemEntries.push({ name: 'RXFQ0', sa: r0_sa_b, ea: r0EaLast, size: r0Size, description: 'RX FIFO Queue 0' });
+      const r0NotUsable = notUsableEntry('RXFQ0', r0EaLast);
+      if (r0NotUsable) smemEntries.push(r0NotUsable);
     }
     if (enRXFQ1 === 1 && r1_sa_b !== undefined) {
       const r1EaLast = r1_ea_b !== undefined ? (r1_ea_b + 3) : undefined; // last byte of EA-word
       const r1Size = (r1_totalB !== undefined ? r1_totalB : (r1EaLast !== undefined && r1_sa_b !== undefined ? (r1EaLast - r1_sa_b + 1) : undefined));
-      smemEntries.push({ name: 'RXFQ1', sa: r1_sa_b, ea: r1EaLast, size: r1Size });
+      smemEntries.push({ name: 'RXFQ1', sa: r1_sa_b, ea: r1EaLast, size: r1Size, description: 'RX FIFO Queue 1' });
+      const r1NotUsable = notUsableEntry('RXFQ1', r1EaLast);
+      if (r1NotUsable) smemEntries.push(r1NotUsable);
     }
     smemEntries.sort((a, b) => (a.sa ?? 0) - (b.sa ?? 0));
+
+    // Graphical memory map for SMEM (only in CTM; in FMM there is no SMEM map)
+    // SMEM uses 32 bit addresses; only added if it contains at least one area
+    const smemMap = buildMemoryMapStruct('SMEM (CTM)', 'xs_can_smem', 32, smemEntries);
+    if (smemMap.area.length) reg.general.memoryMaps.push(smemMap);
 
     // Detect overlaps in SMEM entries
     for (let i = 1; i < smemEntries.length; i++) {
@@ -1491,7 +1554,7 @@ export function buildQueuesSummaryAndMemoryMap(reg) {
       let prevEndSM;
       for (const it of smemEntries) {
         if (prevEndSM !== undefined && it.sa !== undefined && it.sa > (prevEndSM + 1)) {
-          smemRows.push(entryLineSmem('- GAP -', prevEndSM + 1, it.sa, (it.sa - (prevEndSM + 1)))); // gap
+          smemRows.push(entryLineSmem('- GAP -', prevEndSM + 1, it.sa - 1, (it.sa - (prevEndSM + 1)))); // gap: 1 byte after previous end ... 1 byte before current start
         }
         smemRows.push(entryLineSmem(it.name, it.sa, it.ea, it.size));
         prevEndSM = (it.ea !== undefined ? it.ea : prevEndSM);
