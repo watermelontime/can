@@ -11,7 +11,7 @@ import { createSO8svg } from '../draw_transceiver_svg.js';
 // global variable definitions
 
 // Application version shown next to the page title
-const APP_VERSION = 'V1.0.2';
+const APP_VERSION = 'V1.0.3';
 
 const floatParams = [
   'par_clk_freq',
@@ -83,6 +83,9 @@ function init() {
 
   // set default value (based on preconfigured list
   setDefaultBTconfig('cfg08M');
+
+  // If the URL hash carries a shared configuration, apply it (overrides the defaults)
+  applyHashParamsAndProcess();
 }
 
 // ===================================================================================
@@ -129,6 +132,153 @@ function initEventListeners() {
   // Download combined BT diagram links
   document.getElementById('downloadBTsvg').addEventListener('click', (e) => { e.preventDefault(); downloadBTcombined('svg'); });
   document.getElementById('downloadBTpng').addEventListener('click', (e) => { e.preventDefault(); downloadBTcombined('png'); });
+
+  // Copy shareable link button
+  const copyShareLinkButton = document.getElementById('copyShareLinkButton');
+  if (copyShareLinkButton) {
+    copyShareLinkButton.addEventListener('click', copyShareLink);
+  } else {
+    console.warn('[Warning] Copy share link button not found in HTML');
+  }
+}
+
+// ===================================================================================
+// === SHAREABLE LINK (URL hash fragment, compact format) ============================
+// Hash format: #tr=<TFD|TSIC|TSICXL>&clk=<MHz>&df=<%>&jit=<ns>&brp=<BRP>
+//              &arbphase=<PropSeg>-<PhaseSeg1>-<PhaseSeg2>-<SJW>   (arbitration phase)
+//              &xldataphase=<PropSeg>-<PhaseSeg1>-<PhaseSeg2>-<SJW>   (data phase)
+//              &tdc=<0|1>&tms=<0|1>&x=<0|1>                 (x = expert mode)
+// ===================================================================================
+
+const shareSegIdsArb = ['par_propseg_arb', 'par_phaseseg1_arb', 'par_phaseseg2_arb', 'par_sjw_arb'];
+const shareSegIdsDat = ['par_propseg_dat', 'par_phaseseg1_dat', 'par_phaseseg2_dat', 'par_sjw_dat'];
+
+// Build the full shareable URL from the current tool state (raw field values).
+function buildShareLink() {
+  const val = (id) => encodeURIComponent(document.getElementById(id).value.trim());
+  const chk = (id) => (document.getElementById(id).checked ? '1' : '0');
+  const segs = (ids) => ids.map(val).join('-');
+
+  const base = location.origin + location.pathname;
+  return `${base}#tr=${encodeURIComponent(transceiverType)}` +
+         `&clk=${val('par_clk_freq')}` +
+         `&df=${val('par_dfused')}` +
+         `&jit=${val('par_clk_jitter')}` +
+         `&brp=${val('par_brp')}` +
+         `&arbphase=${segs(shareSegIdsArb)}` +
+         `&xldataphase=${segs(shareSegIdsDat)}` +
+         `&tdc=${chk('par_tdc_dat')}` +
+         `&tms=${chk('par_tms')}` +
+         `&x=${chk('chkExpertMode')}`;
+}
+
+// Copy the shareable link to the clipboard and give short visual feedback on the button.
+async function copyShareLink() {
+  const button = document.getElementById('copyShareLinkButton');
+  const link = buildShareLink();
+
+  const showFeedback = (msg) => {
+    if (!button) {
+      return;
+    }
+    const original = button.dataset.originalLabel || button.textContent;
+    button.dataset.originalLabel = original;
+    button.textContent = msg;
+    setTimeout(() => { button.textContent = original; }, 1500);
+  };
+
+  try {
+    await navigator.clipboard.writeText(link);
+    console.log('[Info] Share link copied to clipboard:', link);
+    showFeedback('Link copied!');
+  } catch (err) {
+    console.warn('[Warning] Clipboard API failed, using fallback:', err);
+    // Fallback for browsers/contexts without clipboard permission
+    const tempInput = document.createElement('textarea');
+    tempInput.value = link;
+    document.body.appendChild(tempInput);
+    tempInput.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    document.body.removeChild(tempInput);
+    showFeedback(ok ? 'Link copied!' : 'Copy failed');
+  }
+}
+
+// On page load: if the URL hash carries shared parameters, restore them into the
+// HTML fields and recalculate. Parameters missing in the hash keep their default value.
+// Returns true if a shared link was applied.
+function applyHashParamsAndProcess() {
+  const hash = location.hash;
+  if (!hash || hash.length < 2) {
+    return false;
+  }
+
+  const params = new URLSearchParams(hash.substring(1));
+  const knownKeys = ['tr', 'clk', 'df', 'jit', 'brp', 'arbphase', 'xldataphase', 'tdc', 'tms', 'x'];
+  if (!knownKeys.some(key => params.has(key))) {
+    return false;
+  }
+
+  // Transceiver type (must be applied first: it enables/disables the TMS checkbox)
+  const tr = params.get('tr');
+  const trBtn = document.querySelector(`.transceiver-btn[data-group="transceiverType"][data-value="${CSS.escape(tr || '')}"]`);
+  if (trBtn) {
+    document.querySelectorAll('.transceiver-btn[data-group="transceiverType"]').forEach(b => b.classList.remove('active'));
+    trBtn.classList.add('active');
+    adjustBTconfigOptions(tr);
+    adjustForTransceiverSelection(tr);
+    transceiverType = tr;
+  }
+
+  // Simple numeric fields
+  const setField = (id, value) => {
+    if (value !== null && value !== undefined) {
+      document.getElementById(id).value = value;
+    }
+  };
+  setField('par_clk_freq', params.get('clk'));
+  setField('par_dfused', params.get('df'));
+  setField('par_clk_jitter', params.get('jit'));
+  setField('par_brp', params.get('brp'));
+
+  // Segment groups "<PropSeg>-<PhaseSeg1>-<PhaseSeg2>-<SJW>"
+  const setSegs = (value, ids) => {
+    if (!value) {
+      return;
+    }
+    value.split('-').forEach((v, i) => {
+      if (i < ids.length) {
+        setField(ids[i], v);
+      }
+    });
+  };
+  setSegs(params.get('arbphase'), shareSegIdsArb);
+  setSegs(params.get('xldataphase'), shareSegIdsDat);
+
+  // Checkboxes
+  if (params.has('tdc')) {
+    document.getElementById('par_tdc_dat').checked = params.get('tdc') === '1';
+  }
+  const tmsField = document.getElementById('par_tms');
+  if (params.has('tms') && !tmsField.disabled) {
+    tmsField.checked = params.get('tms') === '1';
+  }
+
+  // Expert mode (dispatch change event so the panels are shown/hidden)
+  if (params.has('x')) {
+    const expertChk = document.getElementById('chkExpertMode');
+    expertChk.checked = params.get('x') === '1';
+    expertChk.dispatchEvent(new Event('change'));
+  }
+
+  console.log('[Info] Shared link detected in URL hash - configuration applied');
+  processChanges();
+  return true;
 }
 
 // ===================================================================================

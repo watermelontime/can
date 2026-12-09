@@ -121,7 +121,7 @@ export function procRegsPrtBitTiming(reg) {
     reg.general.bt_arb.set.sjw = f.NSJW.decoded;
 
     // 3. Generate human-readable register report
-  reg.NBTP.report.push({
+    reg.NBTP.report.push({
     severityLevel: sevC.info, // info
         msg: `NBTP: ${reg.NBTP.name_long} (0x${reg.NBTP.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
              `[${f.BRP.name_short.padEnd(6)}] ${f.BRP.name_long.padEnd(22)} = ${f.BRP.decoded.toString(10).padStart(3,' ')} (range: 1- 32)\n` +
@@ -203,6 +203,10 @@ export function procRegsPrtBitTiming(reg) {
     reg.general.bt_fddata.set.sjw = f.DSJW.decoded;
     // set brp (as a copy of arb)
     reg.general.bt_fddata.set.brp = reg.general.bt_arb.set.brp !== undefined ? reg.general.bt_arb.set.brp : 0; // X_CAN uses same BRP as in arbitration phase
+
+    // TODO: always perform normal decoding of the register => move message here
+    // TODO: report the warning below in case of FD disabled, change warning msg: only warning + text, no register details in this message
+    // TODO: perform the checks only if FD is enabled
 
     // different output based on FD enabled yes/no
     if (reg.general.bt_global.set.fd !== undefined && reg.general.bt_global.set.fd === false) {
