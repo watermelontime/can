@@ -64,7 +64,7 @@ export function procRegsPrtBitTiming(reg) {
     reg.general.bt_global.set.xl  = (f.XLOE.value === 1); // XL Operation Enable when XLOE=1
 
     // 3. Generate human-readable register report
-  reg.MODE.report.push({
+    reg.MODE.report.push({
     severityLevel: sevC.info, // info
         msg: `MODE: ${reg.MODE.name_long} (0x${reg.MODE.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
              `[${f.FIME.name_short.padEnd(4)}] ${f.FIME.name_long.padEnd(43)} = ${f.FIME.value}\n` +
@@ -138,7 +138,7 @@ export function procRegsPrtBitTiming(reg) {
     reg.general.bt_arb.res.sp = 100 - 100 * reg.general.bt_arb.set.phaseseg2 / reg.general.bt_arb.res.tq_per_bit;
     
     // 5. Generate Report about settings
-  reg.NBTP.report.push({
+    reg.NBTP.report.push({
     severityLevel: sevC.calculation, // infoCalculated
         msg: `Nominal Bitrate (Arbitration Phase)\n` +
              `Bitrate    = ${reg.general.bt_arb.res.bitrate} Mbit/s\n` +
@@ -195,38 +195,33 @@ export function procRegsPrtBitTiming(reg) {
     defineField(reg.DBTP, regValue, 'DSJW',    6,  0, 'FD SJW', r => r + 1);
 
     const f = reg.DBTP.fields;
-    // TODO: move storage of global parameters into area after check "FD enabled"
-    // 2. Store DBTP bit timing settings in general structure
-    reg.general.bt_fddata.set.ssp_offset = f.DTDCO.value;
-    reg.general.bt_fddata.set.prop_and_phaseseg1 = f.DTSEG1.decoded;
-    reg.general.bt_fddata.set.phaseseg2 = f.DTSEG2.decoded;
-    reg.general.bt_fddata.set.sjw = f.DSJW.decoded;
-    // set brp (as a copy of arb)
-    reg.general.bt_fddata.set.brp = reg.general.bt_arb.set.brp !== undefined ? reg.general.bt_arb.set.brp : 0; // X_CAN uses same BRP as in arbitration phase
 
-    // TODO: always perform normal decoding of the register => move message here
-    // TODO: report the warning below in case of FD disabled, change warning msg: only warning + text, no register details in this message
-    // TODO: perform the checks only if FD is enabled
-
-    // different output based on FD enabled yes/no
-    if (reg.general.bt_global.set.fd !== undefined && reg.general.bt_global.set.fd === false) {
-      // 3. Generate human-readable register report
-      reg.DBTP.report.push({
-        severityLevel: sevC.warning, // warning
+    // 2. Generate human-readable register report
+    reg.DBTP.report.push({
+      severityLevel: sevC.info, // info
         msg: `DBTP: ${reg.DBTP.name_long} (0x${reg.DBTP.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
-             `FD Operation is disabled: a) MODE.FDOE=0 OR b) TMS=ON or ES=OFF OR c) MODE register not present in register dump`
+             `[${f.DTDCO.name_short.padEnd(6)}] ${f.DTDCO.name_long.padEnd(17)} = ${f.DTDCO.value.toString(10).padStart(3,' ')} (range: 0-255) clock periods\n` +
+             `[${f.DTSEG1.name_short.padEnd(6)}] ${f.DTSEG1.name_long.padEnd(17)} = ${f.DTSEG1.decoded.toString(10).padStart(3,' ')} (range: 1-256) TQ\n` +
+             `[${f.DTSEG2.name_short.padEnd(6)}] ${f.DTSEG2.name_long.padEnd(17)} = ${f.DTSEG2.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ\n` +
+             `[${f.DSJW.name_short.padEnd(6)}] ${f.DSJW.name_long.padEnd(17)} = ${f.DSJW.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ`
       });
 
-    } else { // FD enabled (or MODE register not present)
-      // 3. Generate human-readable register report
+    // different output based on FD enabled yes/no
+    if (reg.general.bt_global.set.fd !== undefined && reg.general.bt_global.set.fd === false) { // FD DISABLED
+      // 3. Inform user that FD is disabled and no further calculations are performed
       reg.DBTP.report.push({
-        severityLevel: sevC.info, // info
-          msg: `DBTP: ${reg.DBTP.name_long} (0x${reg.DBTP.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
-               `[${f.DTDCO.name_short.padEnd(6)}] ${f.DTDCO.name_long.padEnd(17)} = ${f.DTDCO.value.toString(10).padStart(3,' ')} (range: 0-255) clock periods\n` +
-               `[${f.DTSEG1.name_short.padEnd(6)}] ${f.DTSEG1.name_long.padEnd(17)} = ${f.DTSEG1.decoded.toString(10).padStart(3,' ')} (range: 1-256) TQ\n` +
-               `[${f.DTSEG2.name_short.padEnd(6)}] ${f.DTSEG2.name_long.padEnd(17)} = ${f.DTSEG2.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ\n` +
-               `[${f.DSJW.name_short.padEnd(6)}] ${f.DSJW.name_long.padEnd(17)} = ${f.DSJW.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ`
-        });
+        severityLevel: sevC.warning, // warning
+        msg: `DBTP: FD Operation is disabled via a) MODE.FDOE=0 OR b) TMS=ON or ES=OFF OR c) MODE register not present in register dump`
+      });
+
+    } else { // FD ENABLED (or MODE register not present)
+      // 3. Store DBTP bit timing settings in general structure
+      reg.general.bt_fddata.set.ssp_offset = f.DTDCO.value;
+      reg.general.bt_fddata.set.prop_and_phaseseg1 = f.DTSEG1.decoded;
+      reg.general.bt_fddata.set.phaseseg2 = f.DTSEG2.decoded;
+      reg.general.bt_fddata.set.sjw = f.DSJW.decoded;
+      // set brp (as a copy of arb)
+      reg.general.bt_fddata.set.brp = reg.general.bt_arb.set.brp !== undefined ? reg.general.bt_arb.set.brp : 0; // X_CAN uses same BRP as in arbitration phase
 
       // 4. Calculate FD data phase results and store in general structure
       reg.general.bt_fddata.res.tq_len = reg.general.clk_period * reg.general.bt_fddata.set.brp;
@@ -243,7 +238,7 @@ export function procRegsPrtBitTiming(reg) {
       }
 
       // 5. Generate Report about settings
-    reg.DBTP.report.push({
+      reg.DBTP.report.push({
       severityLevel: sevC.calculation, // infoCalculated
           msg: `CAN FD Data Phase Bitrate\n` +
                `Bitrate    = ${reg.general.bt_fddata.res.bitrate} Mbit/s\n` +
@@ -253,6 +248,7 @@ export function procRegsPrtBitTiming(reg) {
                `SSP        = ${reg.general.bt_fddata.res.ssp} %`
       });
 
+      // 6. Perform checks on FD data phase settings and generate warnings/errors if necessary
       // Check: CAN Clock Frequency as recommended in CiA 601-3?
       if ((reg.general.clk_freq != 160) && (reg.general.clk_freq != 80) && (reg.general.clk_freq != 40) && (reg.general.clk_freq != 20)) {
         reg.DBTP.report.push({
@@ -305,40 +301,39 @@ export function procRegsPrtBitTiming(reg) {
     reg.XBTP.report = []; // Initialize report array
 
     // 1. Decode all individual bits of XBTP register
-    defineField(reg.XBTP, regValue, 'XTDCO',  31, 24, 'XL TDC Offset');
-    defineField(reg.XBTP, regValue, 'XTSEG1', 23, 16, 'XL Time Segment 1', r => r + 1);
-    defineField(reg.XBTP, regValue, 'XTSEG2', 14,  8, 'XL Time Segment 2', r => r + 1);
-    defineField(reg.XBTP, regValue, 'XSJW',    6,  0, 'XL SJW', r => r + 1);
+    defineField(reg.XBTP, regValue, 'XTDCO',  31, 24, 'XL TDC Offset');                 // XTDCO is interpreted as-is
+    defineField(reg.XBTP, regValue, 'XTSEG1', 23, 16, 'XL Time Segment 1', r => r + 1); // XTSEG1 is interpreted as +1
+    defineField(reg.XBTP, regValue, 'XTSEG2', 14,  8, 'XL Time Segment 2', r => r + 1); // XTSEG2 is interpreted as +1
+    defineField(reg.XBTP, regValue, 'XSJW',    6,  0, 'XL SJW', r => r + 1);            // XSJW is interpreted as +1
 
     const f = reg.XBTP.fields;
 
-    // 2. Store XBTP bit timing settings in general structure
-    reg.general.bt_xldata.set.ssp_offset = f.XTDCO.value;
-    reg.general.bt_xldata.set.prop_and_phaseseg1 = f.XTSEG1.decoded;
-    reg.general.bt_xldata.set.phaseseg2 = f.XTSEG2.decoded;
-    reg.general.bt_xldata.set.sjw = f.XSJW.decoded;
-    // set brp (as a copy of arb)
-    reg.general.bt_xldata.set.brp = reg.general.bt_arb.set.brp !== undefined ? reg.general.bt_arb.set.brp : 0; // X_CAN uses same BRP as in arbitration phase
+    // 2. Generate human-readable register report
+    reg.XBTP.report.push({
+    severityLevel: sevC.info, // info
+        msg: `XBTP: ${reg.XBTP.name_long} (0x${reg.XBTP.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
+             `[${f.XTDCO.name_short.padEnd(6)}] ${f.XTDCO.name_long.padEnd(17)} = ${f.XTDCO.value.toString(10).padStart(3,' ')} (range: 0-255) clock periods\n` +
+             `[${f.XTSEG1.name_short.padEnd(6)}] ${f.XTSEG1.name_long.padEnd(17)} = ${f.XTSEG1.decoded.toString(10).padStart(3,' ')} (range: 1-256) TQ\n` +
+             `[${f.XTSEG2.name_short.padEnd(6)}] ${f.XTSEG2.name_long.padEnd(17)} = ${f.XTSEG2.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ\n` +
+             `[${f.XSJW.name_short.padEnd(6)}] ${f.XSJW.name_long.padEnd(17)} = ${f.XSJW.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ`
+    });
 
     // different output based on XL enabled yes/no
-    if (reg.general.bt_global.set.xl !== undefined && reg.general.bt_global.set.xl === false) {
+    if (reg.general.bt_global.set.xl !== undefined && reg.general.bt_global.set.xl === false) { // XL DISABLED
       // 3. Generate human-readable register report
       reg.XBTP.report.push({
         severityLevel: sevC.warning,
-        msg: `XBTP: ${reg.XBTP.name_long} (0x${reg.XBTP.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
-             `XL Operation is disabled (MODE.XLOE=0) OR MODE register not present`
+        msg: `XBTP: XL Operation is disabled (MODE.XLOE=0) OR MODE register not present`
       });
 
-    } else { // XL enabled (or MODE register not present)
-      // 3. Generate human-readable register report
-    reg.XBTP.report.push({
-      severityLevel: sevC.info, // info
-          msg: `XBTP: ${reg.XBTP.name_long} (0x${reg.XBTP.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
-               `[${f.XTDCO.name_short.padEnd(6)}] ${f.XTDCO.name_long.padEnd(17)} = ${f.XTDCO.value.toString(10).padStart(3,' ')} (range: 0-255) clock periods\n` +
-               `[${f.XTSEG1.name_short.padEnd(6)}] ${f.XTSEG1.name_long.padEnd(17)} = ${f.XTSEG1.decoded.toString(10).padStart(3,' ')} (range: 1-256) TQ\n` +
-               `[${f.XTSEG2.name_short.padEnd(6)}] ${f.XTSEG2.name_long.padEnd(17)} = ${f.XTSEG2.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ\n` +
-               `[${f.XSJW.name_short.padEnd(6)}] ${f.XSJW.name_long.padEnd(17)} = ${f.XSJW.decoded.toString(10).padStart(3,' ')} (range: 1-128) TQ`
-      });
+    } else { // XL ENABLED (or MODE register not present)
+      // 3. Store XBTP bit timing settings in general structure
+      reg.general.bt_xldata.set.ssp_offset = f.XTDCO.value;
+      reg.general.bt_xldata.set.prop_and_phaseseg1 = f.XTSEG1.decoded;
+      reg.general.bt_xldata.set.phaseseg2 = f.XTSEG2.decoded;
+      reg.general.bt_xldata.set.sjw = f.XSJW.decoded;
+      // set brp (as a copy of arb)
+      reg.general.bt_xldata.set.brp = reg.general.bt_arb.set.brp !== undefined ? reg.general.bt_arb.set.brp : 0; // X_CAN uses same BRP as in arbitration phase
 
       // 4. Calculate XL data phase results and store in general structure
       reg.general.bt_xldata.res.tq_len = reg.general.clk_period * reg.general.bt_xldata.set.brp;
@@ -354,8 +349,9 @@ export function procRegsPrtBitTiming(reg) {
         reg.general.bt_xldata.res.ssp = 0; // SSP not used when TDC disabled
       }
 
+      // Perform checks on XL data phase settings and generate warnings/errors if necessary
       // 5. Generate Report about settings
-    reg.XBTP.report.push({
+      reg.XBTP.report.push({
       severityLevel: sevC.calculation, // infoCalculated
           msg: `XL Data Phase Bitrate\n` +
                `Bitrate    = ${reg.general.bt_xldata.res.bitrate} Mbit/s\n` +
@@ -415,6 +411,7 @@ export function procRegsPrtBitTiming(reg) {
         }
       } // end if EFDI
     } // end if XLOE
+
   } // end if XBTP
   
   // === PCFG: Extract parameters from register (if TMS is enabled) ==============
@@ -426,36 +423,35 @@ export function procRegsPrtBitTiming(reg) {
     reg.PCFG.report = []; // Initialize report array
 
     // 1. Decode all individual bits of PCFG register
-    defineField(reg.PCFG, regValue, 'PWMO', 21, 16, 'PWM Offset');
-    defineField(reg.PCFG, regValue, 'PWML', 13,  8, 'PWM Phase Long', r => r + 1);
-    defineField(reg.PCFG, regValue, 'PWMS',  5,  0, 'PWM Phase Short', r => r + 1);
+    defineField(reg.PCFG, regValue, 'PWMO', 21, 16, 'PWM Offset', r => r + 0);      // PWMO is used as-is, no +1
+    defineField(reg.PCFG, regValue, 'PWML', 13,  8, 'PWM Phase Long', r => r + 1);  // PWML is used as +1
+    defineField(reg.PCFG, regValue, 'PWMS',  5,  0, 'PWM Phase Short', r => r + 1); // PWMS is used as +1
 
     const f = reg.PCFG.fields;
 
-    // 2. Store PWM settings in XL data structure
-    reg.general.bt_xldata.set.pwm_offset = f.PWMO.value;
-    reg.general.bt_xldata.set.pwm_long = f.PWML.decoded;
-    reg.general.bt_xldata.set.pwm_short = f.PWMS.decoded;
+    // 2. Generate human-readable register report
+    reg.PCFG.report.push({
+      severityLevel: sevC.info, // info
+        msg: `PCFG: ${reg.PCFG.name_long} (0x${reg.PCFG.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
+             `[${f.PWMO.name_short.padEnd(4)}] ${f.PWMO.name_long.padEnd(15)} = ${f.PWMO.decoded}\n` +
+             `[${f.PWML.name_short.padEnd(4)}] ${f.PWML.name_long.padEnd(15)} = ${f.PWML.decoded}\n` +
+             `[${f.PWMS.name_short.padEnd(4)}] ${f.PWMS.name_long.padEnd(15)} = ${f.PWMS.decoded}`
+    });
 
     // different output based on XLOE & TMS
     // PWM SETTINGS NOT USED
     if (!reg.MODE || !reg.MODE.fields || (reg.MODE.fields.XLOE !== undefined && reg.MODE.fields.XLOE.value == 0) || (reg.MODE.fields.XLTR !== undefined && reg.MODE.fields.XLTR.value == 0) || !reg.XBTP) {
       // 3. Generate human-readable register report
       reg.PCFG.report.push({
-        severityLevel: sevC.info, // info
-        msg: `PCFG: ${reg.PCFG.name_long} (0x${reg.PCFG.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
-             `XL Operation (MODE.XLOE=0) OR Transceiver Mode Switch (MODE.XLTR=0) is disabled OR MODE register not present`
+        severityLevel: sevC.warning, // info
+        msg: `PCFG: XL Operation (MODE.XLOE=0) with Transceiver Mode Switch (MODE.XLTR=0) is disabled OR MODE register not present`
       });
 
     } else { // PWM SETTINGS USED (MODE.XLTR == 1 && MODE.XLOE == 1)
-      // 3. Generate human-readable register report
-      reg.PCFG.report.push({
-        severityLevel: sevC.info, // info
-          msg: `PCFG: ${reg.PCFG.name_long} (0x${reg.PCFG.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')})\n` +
-               `[${f.PWMO.name_short.padEnd(4)}] ${f.PWMO.name_long.padEnd(15)} = ${f.PWMO.value}\n` +
-               `[${f.PWML.name_short.padEnd(4)}] ${f.PWML.name_long.padEnd(15)} = ${f.PWML.decoded}\n` +
-               `[${f.PWMS.name_short.padEnd(4)}] ${f.PWMS.name_long.padEnd(15)} = ${f.PWMS.decoded}`
-      });
+      // 2. Store PWM settings in XL data structure
+      reg.general.bt_xldata.set.pwm_offset = f.PWMO.value;
+      reg.general.bt_xldata.set.pwm_long   = f.PWML.decoded;
+      reg.general.bt_xldata.set.pwm_short  = f.PWMS.decoded;
 
       // 4. Calculate PWM results and store in XL data structure
       reg.general.bt_xldata.res.pwm_symbol_len_ns = (reg.general.bt_xldata.set.pwm_short + reg.general.bt_xldata.set.pwm_long) * reg.general.clk_period;

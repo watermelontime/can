@@ -5,9 +5,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CAN Register Evaluator</title>
-  <!-- <link rel="manifest" href="manifest.json" /> -->
   <link rel="stylesheet" href="../styles.css" />
-  <link rel="icon" href="favicon.ico" type="image/x-icon" />
+  <link rel="icon" href="../favicon.ico" type="image/x-icon" />
   <script data-goatcounter="https://can.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </head>
 
@@ -31,6 +30,17 @@
         </tr>
       </thead>
       <tbody>
+        <tr>
+          <td>1.1.1</td>
+          <td>2026-12-12</td>
+          <td>
+            <ul>
+              <li>X_CAN, X_CANB, XS_CAN: registers DBTP, XBTP and PCFG are now always decoded, also if CAN FD, CAN XL or the transceiver
+                mode switch is disabled. In those cases (when doceoded but not used) a warning is shown, because the values might be misleading.</li>
+              <li>Bugfix in X_CANB PWM settings decoding</li>
+            </ul>
+          </td>
+        </tr>
         <tr>
           <td>1.1.0</td>
           <td>2026-12-06</td>

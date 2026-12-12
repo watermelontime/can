@@ -1,6 +1,6 @@
 # CAN Bus Simulator — Specification V0.3
 
-> Status: **Implemented (V0.3.2), under development.**
+> Status: **Implemented (V0.4.0), under development.**
 > Folder: `sim/`. Fourth tool of the CAN Tools website.
 
 ---
@@ -64,6 +64,8 @@ sim/
   style_sim.css           # local styles (sliders, trace rows, waveform colors)
   sim_main.js             # entry module: wires UI, orchestrates run, calls draw
   sim_config.js           # config data model, defaults, validation, (de)serialization
+  sim_chip.js             # chip packages as SVG: MCU (setup picture), transceiver (setup picture, Configuration View)
+  sim_rxd_sync.js         # synchronization of RXD to the node clock (2 flip-flops), RXD -> RX_CC (§7.0)
   sim_btl.js              # BTL: Bit Timing Logic (per node) — segmentation, sync/resync, SP sampling
   sim_bsp.js              # BSP: Bit Stream Processor (per node) — frame format, arbitration, errors, ACK
   sim_bittiming.js        # bit-time math, SP, PWM parameter derivation (shared helpers for BTL/BSP)
@@ -101,7 +103,7 @@ Signal path, TX direction (controller → bus):
 `TX_CC` → (`t_cc_tc_tx`) → transceiver TX decode/drive → (`t_tc_tx` + asymmetry) → `TX_bus` on bus.
 
 Signal path, RX direction (bus → controller):
-bus → (`t_cable`) → other transceiver → (`t_tc_rx` + asymmetry) → (`t_cc_tc_rx`) → `RX_CC`.
+bus → (`t_cable`) → other transceiver → (`t_tc_rx` + asymmetry) → (`t_cc_tc_rx`) → `RXD` → RXD synchronizer (§7.0) → `RX_CC`.
 
 The **bus level** is the wired-AND of both transceivers' driven levels (dominant `0` wins).
 
@@ -115,16 +117,25 @@ The page consists of five parts (layout per Slide 1):
    SIC XL transceiver, the CAN bus (twisted pair, terminations `T`) and the most important parameters.
    - Blue fields (`.input-field`) are editable copies of parameters: `df`, `t_cc_tc_tx`, `t_tc_tx`,
      `t_cc_tc_rx`, `t_tc_rx`, `t_cable` and, per node, "delay TX start by [field] ns" (`txStartDelay`).
-   - Light grey fields (`.result-field`) are read-only copies: arbitration bit rate [kbit/s], data bit rate [kbit/s].
-   - Layout per node (white card): one schematic with the MCU package (black, grey pins) containing the CAN controller, the
-     transceiver (SO8 picture as in the Configuration View) and the lines TXD (starts at the CAN controller, ends at the transceiver; color of `TX_CC`)
-     and RXD (starts at the transceiver, ends at the CAN controller; color of `RX_CC`). Four grey arrows mark
-     the delays: `t_cc_tc_tx` / `t_cc_tc_rx` (as long as TXD / RXD) and `t_tc_tx` / `t_tc_rx` (along the transceiver).
+   - Light grey fields (`.result-field`) are read-only values: arbitration bit rate [kbit/s], data bit rate [kbit/s], `t_sync_rx` (= 2 / (f_clk · (1 + df)), worst case, see §7.0; above `t_cc_tc_rx`).
+   - Layout per node (white card): one schematic with the MCU package (3D body with beveled edges, flat grey pins, no shadow) containing the CAN controller, the
+     transceiver (SO8, drawn like the MCU package, same picture as in the Configuration View; label "Transceiver" / "(TC)" to the right of it, left aligned) and the lines TXD (starts at the CAN controller, ends at the transceiver; color of `TX_CC`)
+     and RXD (starts at the transceiver, ends at the CAN controller; color of `RX_CC`). Grey arrows mark
+     the delays: `t_cc_tc_tx` (as long as TXD), `t_cc_tc_rx` (from the transceiver to "sync"), `t_sync_rx` (from "sync" to the CAN controller) and `t_tc_tx` / `t_tc_rx` (along the transceiver).
      Labels are above their field and left aligned with it; exceptions (label, field, unit in one line):
      "delay TX start by [field] ns" and "t_cable: [field] ns". `df` is at the same height as "Arb. [kbit/s]".
+   - RXD passes a synchronization flip-flop ("sync", clock triangle on the right; same colors and font as the CAN controller)
+     inside the MCU, centered between the CAN controller and the lower MCU edge. Tooltip (`view.syncTooltip`):
+     "Synchronization to CAN Clock via 2 flip-flops." One symbol represents both flip-flops
+     (model: §7.0). `RX_CC` is the signal at the output; `t_cc_tc_rx` ends at the input.
+   - Measurement points of the waveforms are marked in each node by an oscilloscope probe; its grip has the waveform color and
+     carries the waveform name: `TX_CC` / `RX_CC` at the upper end of the TXD / RXD arrow (at the CAN controller, for `RX_CC` = output of "sync"; cable running outwards and up),
+     `TX_bus` on the stub directly below the transceiver. The `TX_bus` probe has a tooltip (`view.txBusTooltip`): it is the level
+     driven by this node, not the resulting bus level. The check box **"show probes"** (right of the heading "Setup", default on)
+     shows / hides all probes; it is not part of the share link.
    - CAN bus: twisted pair in the colors `canBusColorWire1` / `canBusColorWire2` (`view.colors` in `sim_config.js`; default: color of `TX_bus` and white), terminations "Term Ω", `t_cable` directly below the bus.
    - Node 1 is left aligned; the gap between Node 1 and Node 2 follows the page width, but is at most 800 px.
-2. **Example Configurations** (hide/show button, visible by default, green):
+2. **Example Configurations** (hide/show button, hidden by default, green):
    - Column **Example**: drop-down + **Load** button. The entries are defined in
      `EXAMPLE_CONFIGS` (`sim_config.js`). Loading resets all parameters to their defaults and then applies
      the values given in the example; omitted parameters keep their default. Besides the node and bus
@@ -136,7 +147,6 @@ The page consists of five parts (layout per Slide 1):
      lines starting with `1. ` = numbered list, `**text**` = bold.
 3. **Evaluation View** (hide/show button, hidden by default, green): calculations per node (§6.7).
 4. **Configuration View** (hide/show button, hidden by default, green):
-   - **Bus Configuration:** `t_cable`.
    - **Node 1 Configuration** and **Node 2 Configuration**, each with the columns:
      Input 1 (transceiver type, example configurations, CAN clock), Input 2 (bit timing parameters),
      Output 1 (bit timing properties), Output 2 (bit timing visualization, as in `xl_bt/`),
@@ -155,7 +165,7 @@ A header button **"Copy link with settings"** copies a share link (§6.8).
 ### 6.1 Per-node — Operation mode (Input 1 / Input 2)
 | Field | Control | Default | Notes |
 |---|---|---|---|
-| Transceiver type | buttons FD / SIC / SIC XL | SIC XL | Only SIC XL is simulated; FD and SIC are shown disabled. |
+| Transceiver type | buttons FD / SIC / SIC XL | SIC XL | Only SIC XL is simulated; FD and SIC are shown disabled. The selected type is blue. |
 | Transceiver Mode Switching (TMS) | checkbox | ON | Enables SIC→FAST switch + PWM in data phase. |
 | TDC | checkbox | OFF | Shown (incl. SSP offset / SSP) for later CC/FD use; no effect on the simulation. |
 | Clock frequency | number (MHz) | 160 | |
@@ -227,11 +237,11 @@ The XLFF field list and sizes follow the XL frame definition in `frame/frame_def
 | PCRC | 0x155 | 0x155 |
 | FCRC | 0x55555555 | 0x55555555 |
 
-### 6.4 Channel delays (per node; `t_cable` shared on the bus)
+### 6.4 Channel delays (per node; `t_cable` shared on the bus, only adjustable in the Setup)
 | Symbol | Meaning | Default |
 |---|---|---|
-| `t_cc_tc_tx` | CC → transceiver (TX path) | 15 ns |
-| `t_cc_tc_rx` | transceiver → CC (RX path) | 20 ns |
+| `t_cc_tc_tx` | CC → transceiver (TX path) | 10 ns |
+| `t_cc_tc_rx` | transceiver → input of the RXD synchronizer (RX path), without the synchronization delay (§7.0) | 15 ns |
 | `t_cable` | transceiver ↔ transceiver (bus propagation) | 20 ns |
 | `txStartDelay` (per node) | The node is idle (Role = Idle) until this time, then starts transmitting. A recessive→dominant edge seen while idle is a hard sync on SOF; if the node has not started transmitting by the SP of that SOF, it becomes receiver from that SP on | 0 ns |
 
@@ -250,7 +260,7 @@ The XLFF field list and sizes follow the XL frame definition in `frame/frame_def
 
 Each asymmetry is a **slider** ranging within the ISO-defined bounds (as specified in the table). Asymmetry is applied **only to the rising (recessive-going) edge**.
 
-All channel delays (§6.4) and transceiver parameters except `SIC→FAST` / `FAST→SIC` are set with a **slider
+All channel delays (§6.4; except `t_cable`) and transceiver parameters except `SIC→FAST` / `FAST→SIC` are set with a **slider
 (step 1 ns)** plus a number field showing the value; slider ranges are defined in `SLIDER_RANGES`
 (`sim_config.js`). `SIC→FAST` / `FAST→SIC` remain plain number fields.
 
@@ -281,13 +291,14 @@ All essential parameters shall be user-configurable from a **central place** (`d
 
 ### 6.7 Evaluation View
 One table per node ("Calculation for Node n"), columns Parameter | Value (with unit ns) | Formula | Description.
-`df` is ignored (nominal clock). For Node 1 (Node 2 with indices swapped):
+`df` is ignored (nominal clock), except for `t_sync_rx`. For Node 1 (Node 2 with indices swapped):
 
 | Parameter | Formula | Description |
 |---|---|---|
 | `t1_propseg` | PropSeg_arb · BRP / f_clk1 | PropSeg duration (arbitration phase) |
-| `t1_cable_max` | t1_propseg / 2 − t1_cc_tc_tx − t1_tc_tx − t2_tc_rx − t2_cc_tc_rx | maximum supported cable length |
-| `t_n1_n2` | t1_cc_tc_tx + t1_tc_tx + t_cable + t2_tc_rx + t2_cc_tc_rx | Node 1 ⇒ Node 2 one way propagation delay |
+| `t1_sync_rx` | 2 / (f_clk1 · (1 + df1)) | RXD synchronization delay, worst case (§7.0) |
+| `t1_cable_max` | t1_propseg / 2 − t1_cc_tc_tx − t1_tc_tx − t2_tc_rx − t2_cc_tc_rx − t2_sync_rx | maximum supported cable length |
+| `t_n1_n2` | t1_cc_tc_tx + t1_tc_tx + t_cable + t2_tc_rx + t2_cc_tc_rx + t2_sync_rx | Node 1 ⇒ Node 2 one way propagation delay |
 | `t_round_trip` | t_n1_n2 + t_n2_n1 | round trip delay (2 · one way with identical transceivers) |
 
 Transceiver asymmetries are not included.
@@ -295,7 +306,7 @@ Transceiver asymmetries are not included.
 ### 6.8 Share link
 "Copy link with settings" copies `…/sim/index.html#cfg=<JSON>` to the clipboard (button shows "Link copied!").
 The JSON contains all user parameters (per node: clock, `df`, TMS, TDC, transceiver type, `txStartDelay`,
-bit timing, channel, transceiver, frame; bus: `t_cable`) and the pinned markers. Zoom level, view visibility and
+bit timing, channel, transceiver, frame; bus: `t_cable`) and the pinned markers (times in letter order, `null` = free letter). Zoom level, view visibility and
 `defaultView()` settings are **not** included. On page load the hash is applied before the UI is built; only
 known keys with matching types are taken over (untrusted input), everything else keeps its default.
 
@@ -316,6 +327,17 @@ controller architecture. This separation keeps bit-level timing independent from
         │  • hard sync + resync (SJW)   │
         └──────────────────────────────┘
 ```
+
+### 7.0 RXD Synchronizer (`sim_rxd_sync.js`)
+The asynchronous `RXD` signal is synchronized to the clock of the node by a shift register of **2 flip-flops**
+(`RXD_SYNC_STAGES`), clocked by the node clock (incl. `df`): `RXD` → FF1 → FF2 → `RX_CC`.
+- Every edge on `RX_CC` is located at a clock edge of the node, 1 … 2 clock periods after the edge on `RXD`.
+  Pulses on `RXD` between two clock edges are not seen.
+- The controller (BTL) runs on the same clock: at a clock edge it sees the `RX_CC` level from before this edge.
+- An `RXD` edge exactly at a clock edge is taken at the next clock edge.
+- The synchronizer is always active. Metastability is not modelled.
+- The engine provides both signals per node: `rxd` (before) and `rxcc` (after the synchronizer), as well as the
+  "active recessive" phases `rxdActRec` / `rxActRec`. Only `RX_CC` is drawn.
 
 ### 7.1 BTL — Bit Timing Logic
 Operates purely at the level of a **single bit**. It knows nothing about fields, frame structure,
@@ -484,7 +506,7 @@ Each node has its own transceiver parameters (§6.5). Each transceiver is modell
 
 ### 10.1 Pins
 - **TXD:** transceiver input from the controller, connected to `TX_CC`.
-- **RXD:** transceiver output to the controller, connected to `RX_CC`.
+- **RXD:** transceiver output to the controller, connected to `RX_CC` via the RXD synchronizer (§7.0).
 - **Bus:** differential side; its digital value is `TX_bus`.
 
 In **all** states the transceiver keeps **receiving** from the bus.
@@ -540,7 +562,7 @@ falling edge per symbol, so the transmitter enters FAST_TX and the receiver ente
 2. **Bus:** wired-AND of both transceivers (dominant `0` wins).
 3. **RX direction:** each transceiver receives the wired-AND of its **own** bus output (no cable delay) and the
    **far** transceiver's bus output delayed by `t_cable`; then `t_tc_rx`, add rising-edge
-   asymmetry (`a_sic_rx` / `a_fast_rx`), then deliver to CC after `t_cc_tc_rx` → `RX_CC`.
+   asymmetry (`a_sic_rx` / `a_fast_rx`), then after `t_cc_tc_rx` → `RXD` at the input of the RXD synchronizer (§7.0) → `RX_CC`.
 4. **Mode ↔ asymmetry:** SIC-mode asymmetry (`a_sic_*`) applies in SIC; FAST-mode asymmetry (`a_fast_*`)
    applies in FAST_TX / FAST_RX.
 
@@ -557,15 +579,15 @@ other node's transceiver (both directions). A node sees its own bus output witho
 
 1. Build each node's bit sequence from its frame config (fields, stuff bits, configured CRCs, ACK, EOF).
 2. Each node starts SOF at t = 0 or after its idle phase (`txStartDelay`, §7.1.1).
-3. **Clocked co-simulation:** the BTL, BSP and PWM encoder of each node tick on the node's **own clock**
+3. **Clocked co-simulation:** the RXD synchronizer, BTL, BSP and PWM encoder of each node tick on the node's **own clock**
    (period `1 / (clk · (1 + df))`). Clock ticks of both nodes are processed in **global time order**.
    Transceiver, channel and bus are not clocked; they run **online** on the edges produced so far:
    - `TX_CC` (NRZ or PWM) is emitted at the clock ticks,
    - the transceiver processes `TXD` edges and its timeouts (preselection, FAST → SIC) in time order and
      produces `TX_bus` (delays + asymmetry + PWM decode),
-   - `RX_CC` of a node is evaluated from its own `TX_bus` and the far `TX_bus` (after `t_cable`), plus
+   - `RXD` of a node is evaluated from its own `TX_bus` and the far `TX_bus` (after `t_cable`), plus
      `t_tc_rx`, rising-edge asymmetry and `t_cc_tc_rx`.
-   All paths have a positive delay, so every `RX_CC` sample only depends on already computed signals.
+   All paths have a positive delay, so every `RXD` sample only depends on already computed signals.
 4. Per node and tq: edge detection and synchronization (§7.1.1); at the SP: sampling, arbitration, ACK and
    error decisions in the BSP (online). The loser of arbitration continues as receiver of the other node's frame.
 5. Stop a node on error (freeze, drives recessive) or at the end of EOF.
@@ -579,6 +601,8 @@ other node's transceiver (both directions). A node sees its own bus output witho
 Rendered as a single SVG containing one block per node, stacked. Shared horizontal time axis across
 all node blocks, so all nodes scroll together. The node headlines and row names are drawn in a separate,
 fixed label column to the left of the scrolling SVG, so they stay in place while scrolling.
+The names of the waveforms (`TX_CC`, `TX_bus`, `RX_CC`) are badges in the waveform color, matching the probes in the
+Setup; `TX_bus` has the same tooltip as its probe.
 
 ### 13.1 Per-node hierarchical trace (7 levels)
 1. **Role:** transmitter / receiver / idle (a node before its transmission start or SOF).
@@ -608,13 +632,13 @@ the span start; **Field**, **SubField**, **Bit** and **Bit phase** centered; tra
 left-aligned for spans wider than 300 px. Labels that do not fit their span are omitted.
 
 ### 13.1a Phase error band
-- The band and the phase error readout of the markers (§13.7) are only shown when the check box
+- The band and the phase error readout of the cursor (§13.7) are only shown when the check box
   **"Phase Error"** (button row, after "SIC active recessive") is checked; default off.
 - **Synchronizing edge:** a recessive→dominant edge on `RX_CC` that the BTL uses for a hard sync or a
   resynchronization (§7.1.1), including an edge in the SyncSeg (`e = 0`). Edges that are ignored (previous SP
   sampled dominant, second edge between two SPs, late edge while sending dominant, transmitter in the data
   phase) are not shown.
-- **Phase error** (ISO 11898-1 sign, exact edge time on `RX_CC` in ns):
+- **Phase error** (ISO 11898-1 sign, edge time on `RX_CC` in ns, i.e. at a clock edge of the node):
   - late edge (after the SyncSeg, before the SP): `PE = edge − right end of the SyncSeg` > 0;
   - early edge (after the SP): `PE = edge − nominal end of the bit` (= left end of the next SyncSeg) < 0;
   - edge in the SyncSeg: `PE = 0`.
@@ -672,10 +696,12 @@ Waveforms are drawn without background fill and without a bounding box.
 - A **vertical cursor line** follows the mouse through the whole figure (all nodes). It is an HTML overlay,
   not part of the SVG. A readout shows the time at the cursor (ns) and the distance Δ to the last pinned marker.
 - **Click** pins a marker at the cursor position; clicking near an existing pinned marker removes it.
-  Each pinned marker shows its time and Δ to the previous pinned marker. Pinned markers persist across re-runs
+  Each pinned marker shows its letter, its time (`A: 123456.3 ns`) and Δ to the previous (in time) pinned marker.
+- **Letters** A, B, C … (after Z: AA, AB …) are assigned in the order in which the markers are pinned, not in time
+  order. Removing a marker does not rename the others; the next new marker gets the first free letter. Pinned markers persist across re-runs
   and are part of the share link (§6.8).
 - The Δ value is shown **bold on a second line** below the time.
-- **Phase error readout:** cursor and pinned markers show, for each node just below its Phase error band,
+- **Phase error readout:** only the cursor line (not the pinned markers) shows, for each node just below its Phase error band,
   the PE of the node's **next synchronizing edge** (§13.1a): `PE = -19.2 ns`, on a second line
   `SJW = 18.8 ns` and on a third line `PE/SJW = -1.02` (for a hard sync edge only a second line: `hard sync`). Nothing is shown in "no sync" bits,
   before a "no sync" region ends, or when no synchronizing edge follows.

@@ -39,7 +39,7 @@ export function applyPreset(node, key) {
 // - txStartDelay (per node): "delay TX start by [field] ns"
 // - showSicTime: check box "SIC active recessive" (default false)
 // - showPhaseError: check box "Phase Error" (default false)
-// - markers: times in ns of the pinned markers, any number (default: none)
+// - markers: times in ns of the pinned markers, any number, named A, B, C ... in list order (default: none)
 // - description: text shown in the "Description" box when the example is selected in the drop-down.
 //     line break = new line, empty line = new paragraph,
 //     lines starting with "- " = bullet list, lines starting with "1. " = numbered list,
@@ -97,12 +97,12 @@ export const EXAMPLE_CONFIGS = [
     label: '[POS] Arb 1.495 Mbit/s',
     description: `
       **Arbitration at 1.495 Mbit/s, Data at 20 Mbit/s.**
-      - t_cable = 31.3 ns (max. possible)
+      - t_cable = 28.75 ns (max. possible)
       - tSelect threshold of both transceivers set to 600 ns (tBit = 669 ns)
       - Node 1 syncs on Node 2 and so completely uses PropSeg.
       - Node 1 wins arbitration
     `,
-    bus: { t_cable: 31.3 },
+    bus: { t_cable: 28.75 },
     showSicTime: true,
     showPhaseError: true,
     nodes: [
@@ -138,12 +138,12 @@ export const EXAMPLE_CONFIGS = [
       **Arbitration at 1.495 Mbit/s, Data at 20 Mbit/s in an IDEAL SYSTEM.**
       - Transceiver delays & asymmetries = 0 ns
       - df = 0 % (no clock tolerance)
-      - t_cable = 256.3 ns (max. possible)
+      - t_cable = 243.8 ns (max. possible)
       - Node 1 syncs on Node 2 and so completely uses PropSeg
       - Node 1 wins arbitration
       - Markers are set at the interesting points in time.
     `,
-    bus: { t_cable: 256.3 },
+    bus: { t_cable: 243.8 },
     showSicTime: true,
     showPhaseError: true,
     markers: [667.9, 924.8, 1181.3, 1187.5, 8538],    // e.g. [2000, 4000]
@@ -222,31 +222,31 @@ export const EXAMPLE_CONFIGS = [
       - Node 1 syncs on Node 2 at SOF, so Node 1 and 2 hat the maximum phase shift.
       - Node 2 looses arbitration and has to sync on Node 1
     `,
-    bus: { t_cable: 31.3 },
+    bus: { t_cable: 22.4 },
     showSicTime: false,
     showPhaseError: true,
     nodes: [
       { // ---- Node 1 ----
-        clkMHz: 10,
+        clkMHz: 160,
         df: 0.2,
         txStartDelay: 400,
         tms: false,
         tdc: true,
         bt: {
-          arb:  { brp: 1, prop:   5, ps1:  2, ps2:  2, sjw:  2 },
-          data: {         prop:   0, ps1:  2, ps2:  2, sjw:  2 },
+          arb:  { brp: 16, prop:   5, ps1:  2, ps2:  2, sjw:  2 },
+          data: { brp: 16, prop:   0, ps1:  2, ps2:  2, sjw:  2 },
         },
         frame: { id: 0x55F, rrs: 0, sec: 0, sdt: 0x88, vcid: 0x33, af: 0x01234567, dlc: 0, data: [0x22] },
       },
       { // ---- Node 2 ----
-        clkMHz: 10,
+        clkMHz: 160,
         df: -0.5,
         txStartDelay: 0,
         tms: false,
         tdc: true,
         bt: {
-          arb:  { brp: 1, prop:   5, ps1:  2, ps2:  2, sjw:  2 },
-          data: {         prop:   0, ps1:  2, ps2:  2, sjw:  2 },
+          arb:  { brp: 16, prop:   5, ps1:  2, ps2:  2, sjw:  2 },
+          data: { brp: 16, prop:   0, ps1:  2, ps2:  2, sjw:  2 },
         },
         frame: { id: 0x577, rrs: 0, sec: 0, sdt: 0x88, vcid: 0x33, af: 0x01234567, dlc: 0, data: [0x22] },
       },
@@ -280,7 +280,7 @@ export const EXAMPLE_CONFIGS = [
 //          arb:  { brp: 1, prop: 191, ps1: 64, ps2: 64, sjw: 64 },
 //          data: {         prop:   0, ps1:  4, ps2:  3, sjw:  3 },
 //        },
-//        channel: { t_cc_tc_tx: 15, t_cc_tc_rx: 20 },
+//        channel: { t_cc_tc_tx: 10, t_cc_tc_rx: 15 },
 //        transceiver: {
 //          t_tc_tx: 80, t_tc_rx: 110,
 //          a_sic_tx: 10, a_sic_rx: 15,
@@ -304,7 +304,7 @@ export const EXAMPLE_CONFIGS = [
 //          arb:  { brp: 1, prop: 191, ps1: 64, ps2: 64, sjw: 64 },
 //          data: {         prop:   0, ps1:  4, ps2:  3, sjw:  3 },
 //        },
-//        channel: { t_cc_tc_tx: 15, t_cc_tc_rx: 20 },
+//        channel: { t_cc_tc_tx: 10, t_cc_tc_rx: 15 },
 //        transceiver: {
 //          t_tc_tx: 80, t_tc_rx: 110,
 //          a_sic_tx: 10, a_sic_rx: 15,
@@ -358,7 +358,6 @@ function defaultNode(index) {
 export const SLIDER_RANGES = {
   t_cc_tc_tx:        [0, 100],
   t_cc_tc_rx:        [0, 100],
-  t_cable:           [0, 700],
   txStartDelay:      [0, 2000],
   t_tc_tx:           [0, 80],    // according to ISO 11898-2 spec
   t_tc_rx:           [0, 110],   // according to ISO 11898-2 spec
@@ -374,7 +373,7 @@ export const SLIDER_RANGES = {
 function defaultChannel() {
   return {
     t_cc_tc_tx: 10,     // TX delay from CC to TC
-    t_cc_tc_rx: 27.5    // RX delay from TC to CC
+    t_cc_tc_rx: 15      // RX delay from TC to the RXD synchronizer of the CC (synchronizer: sim_rxd_sync.js)
   };
 }
 
@@ -448,6 +447,10 @@ function defaultView() {
       tcState:  'TC state',
       tcPreselect: 'TC preselect',
     },
+    // Tooltip of the "sync" flip-flop in the setup.
+    syncTooltip: 'Synchronization to CAN Clock via 2 flip-flops.',
+    // Tooltip of TX_bus (probe in the setup and waveform label).
+    txBusTooltip: 'Level driven by this node (not the resulting bus level)',
     colors: {
       roleTx:    '#9eacfc', // Node state: Transmitter (old color: #dfe8f3)
       roleRx:    '#fce3bb', // Node state: Receiver

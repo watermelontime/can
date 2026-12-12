@@ -318,12 +318,7 @@ function procRegsPrtBitTimingExtraXCanB(reg) {
     // Helper: top 11 bits of BCID covered in PCFG (bits [28:19] and [18])
     const bcidFull = (f.BCID_28_19.value << 1) | f.BCID_18.value;
 
-    // 2. Store PWM settings in XL data structure
-    reg.general.bt_xldata.set.pwm_offset = reg.PCFG.fields.PWMO;
-    reg.general.bt_xldata.set.pwm_long = reg.PCFG.fields.PWML;
-    reg.general.bt_xldata.set.pwm_short = reg.PCFG.fields.PWMS;
-
-    // 3. Generate human-readable register report
+    // 2. Generate human-readable register report
     reg.PCFG.report.push({
       severityLevel: sevC.info, // info
         msg: `PCFG part 2: ${reg.PCFG.name_long} (0x${reg.PCFG.addr.toString(16).toUpperCase().padStart(3, '0')}: 0x${regValue.toString(16).toUpperCase().padStart(8, '0')}) - X_CANB V0.8.0 and later\n` +

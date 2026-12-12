@@ -12,9 +12,10 @@ import { runSimulation } from './sim_engine.js';
 import { renderResult, timeAxis } from './sim_draw.js';
 import { tqPerBit, derivePwm } from './sim_bittiming.js';
 import * as drawBt from '../draw_bits_svg.js';
-import { createSO8svg } from '../draw_transceiver_svg.js';
+import { RXD_SYNC_STAGES, rxdSyncDelayNs } from './sim_rxd_sync.js';
+import { chipSvg, so8Svg } from './sim_chip.js';
 
-const APP_VERSION = 'V0.3.2';
+const APP_VERSION = 'V0.4.0';
 const cfg = defaultConfig();
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -136,18 +137,37 @@ const short = (v, n) => String(Number(v.toFixed(n)));
 // ---- Part 1: setup (node / transceiver / bus overview) -----------------------
 
 // Geometry of the node schematic [px]. The side columns (style_sim.css, .sim-setup-side)
-// use the same rows: above TXD/RXD | TXD/RXD | transceiver.
+// use the rows: rates, df | TXD/RXD | transceiver.
 const SCH = {
   W: 250, H: 232,
   mcu: { x: 40, y: 10, w: 170, h: 120 },   // MCU package
-  cc:  { x: 60, y: 30, w: 130, h: 70 },    // CAN controller inside the MCU
-  trx: { x: 85, y: 172, w: 80, h: 60 },    // transceiver (SO8 picture, pins on top / bottom)
-  xTxd: 104, xRxd: 146,                    // TXD / RXD lines (end at the outer transceiver pins)
+  cc:  { x: 60, y: 30, w: 130, h: 54 },    // CAN controller inside the MCU
+  sync: { w: 49, h: 16 },                  // sync flip-flop on RXD, same size as a probe grip
+  trx: { x: 91, y: 172, w: 68, h: 51 },    // transceiver (SO8 picture, pins on top / bottom)
+  xTxd: 107.3, xRxd: 142.7,                // TXD / RXD lines (end at the outer transceiver pins)
   xArrowTx: 12, xArrowRx: 238,             // grey arrows next to the delay fields
 };
 
+// Oscilloscope probe marking a measurement point of the waveforms: tip at (x, y), body to the
+// right (dir = 1) or left (dir = -1), signal name on the grip, cable running outwards, up or down.
+function probeSvg(x, y, dir, name, color, { cableUp = false, tooltip = '' } = {}) {
+  const dark = '#444';
+  const edge = 'stroke="#fff" stroke-width="1.2"'; // white outline: visible on the black MCU
+  const cable = cableUp ? 'M76 0 C 86 0 93 -8 101 -19' : 'M76 0 C 85 0 88 3 94 7';
+  return `<g class="sim-probe">${tooltip ? `<title>${tooltip}</title>` : ''}`
+    + `<g transform="translate(${x} ${y}) scale(${dir} 1)">`
+    + `<path d="${cable}" fill="none" stroke="#fff" stroke-width="5.5"/>`
+    + `<path d="${cable}" fill="none" stroke="${dark}" stroke-width="3"/>`
+    + `<path d="M0 0 L11 -1.6 V1.6 Z" fill="#aaa" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>` // needle
+    + `<path d="M10 -2.5 L20 -6.5 V6.5 L10 2.5 Z" fill="${dark}" ${edge}/>`                               // nose
+    + `<path d="M69 -5.5 L78 -3 V3 L69 5.5 Z" fill="${dark}" ${edge}/>`                                   // strain relief
+    + `<path d="M22 -8 H66 Q71 -8 71 -4 V4 Q71 8 66 8 H22 Z" fill="${color}" ${edge}/>`                   // grip
+    + `<path d="M23 -6 H66" stroke="#fff" stroke-opacity="0.35" stroke-width="2"/>`
+    + `<rect x="19" y="-11" width="5" height="22" rx="2" fill="${dark}" ${edge}/></g>`                    // finger guard
+    + `<text x="${x + dir * 47.5}" y="${y + 4}" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#fff">${name}</text></g>`;
+}
+
 // MCU with CAN controller, TXD/RXD (CAN controller <=> transceiver), grey delay arrows.
-// The transceiver picture is added by buildSetupNode().
 function nodeSchematicSvg() {
   const { W, H, mcu, cc, trx, xTxd, xRxd, xArrowTx, xArrowRx } = SCH;
   const c = cfg.view.colors;
@@ -160,23 +180,17 @@ function nodeSchematicSvg() {
     return `<line x1="${x}" y1="${y0}" x2="${x}" y2="${yh}" stroke="${color}" stroke-width="${width}"/>`
       + `<polygon points="${x - hw},${yh} ${x + hw},${yh} ${x},${y1}" fill="${color}"/>`;
   };
-  const pin = (x, y, w, h) => `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w}" height="${h}" fill="#999"/>`;
   let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
   // MCU package
-  for (let k = 0; k < 14; k++) {
-    const x = mcu.x + 10 + k * (mcu.w - 20) / 13 - 1.5;
-    s += pin(x, mcu.y - 8, 3, 8) + pin(x, mcu.y + mcu.h, 3, 8);
-  }
-  for (let k = 0; k < 9; k++) {
-    const y = mcu.y + 10 + k * (mcu.h - 20) / 8 - 1.5;
-    s += pin(mcu.x - 8, y, 8, 3) + pin(mcu.x + mcu.w, y, 8, 3);
-  }
-  s += `<rect x="${mcu.x}" y="${mcu.y}" width="${mcu.w}" height="${mcu.h}" rx="4" fill="#111"/>`
+  const mcuPins = [];
+  for (let k = 0; k < 14; k++) for (const side of 'tb') mcuPins.push({ side, pos: mcu.x + 10 + k * (mcu.w - 20) / 13 });
+  for (let k = 0; k < 9; k++) for (const side of 'lr') mcuPins.push({ side, pos: mcu.y + 10 + k * (mcu.h - 20) / 8 });
+  s += chipSvg({ ...mcu, pins: mcuPins, pinW: 3.4, pinL: 8.5, bevel: 3, dot: { dx: 11, dy: 11, r: 3 } })
     + `<text x="${mcu.x + 8}" y="${mcu.y + 15}" font-size="12" font-weight="bold" fill="#ddd">MCU</text>`;
   // CAN controller
   s += `<rect x="${cc.x}" y="${cc.y}" width="${cc.w}" height="${cc.h}" fill="#ccc" stroke="#888"/>`;
-  ['CAN', 'Controller', '(CC)'].forEach((t, i) => {
-    s += `<text x="${cc.x + cc.w / 2}" y="${cc.y + cc.h / 2 + (i - 1) * 16 + 5}" text-anchor="middle" font-size="14" fill="#222">${t}</text>`;
+  ['CAN Controller', '(CC)'].forEach((t, i) => {
+    s += `<text x="${cc.x + cc.w / 2}" y="${cc.y + cc.h / 2 + (i - 0.5) * 17 + 5}" text-anchor="middle" font-size="14" fill="#222">${t}</text>`;
   });
   // TXD: CAN controller => transceiver, RXD: transceiver => CAN controller (waveform colors);
   // white outline inside the black MCU package
@@ -189,9 +203,28 @@ function nodeSchematicSvg() {
   s += arrow(xTxd, ccBottom, yTrx, c.tx_cc, 2.5, 9) + arrow(xRxd, yTrx, ccBottom, c.rx_cc, 2.5, 9)
     + `<text x="${xTxd - 8}" y="${yLabel}" text-anchor="end" font-size="13" font-weight="bold" fill="${c.tx_cc}">TXD</text>`
     + `<text x="${xRxd + 8}" y="${yLabel}" font-size="13" font-weight="bold" fill="${c.rx_cc}">RXD</text>`;
-  // grey arrows: t_cc_tc_* as long as TXD/RXD, t_tc_* along the transceiver
+  // synchronization flip-flop on RXD, centered between CAN controller and MCU edge; clock input (triangle) on the right
+  const { w: wSync, h: hSync } = SCH.sync;
+  const ySync = (ccBottom + yMcu) / 2;
+  const xClk = xRxd + wSync / 2;
+  s += `<g><title>${cfg.view.syncTooltip}</title>`
+    + `<rect x="${xRxd - wSync / 2}" y="${ySync - hSync / 2}" width="${wSync}" height="${hSync}" fill="#ccc" stroke="#888"/>`
+    + `<text x="${xRxd}" y="${ySync + 3.5}" text-anchor="middle" font-size="14" fill="#222">sync</text>`
+    + `<polyline points="${xClk},${ySync - 4.5} ${xClk - 7},${ySync} ${xClk},${ySync + 4.5}" fill="none" stroke="#222" stroke-width="1.2"/></g>`;
+  // transceiver; TXD / RXD end at the outer pins
+  s += `<g class="sim-setup-trx">${so8Svg('SIC XL', trx)}</g>`;
+  // name of the transceiver, right of the picture (left aligned)
+  ['Transceiver', '(TC)'].forEach((t, i) => {
+    s += `<text x="${trx.x + trx.w}" y="${trx.y + trx.h / 2 + (i - 0.5) * 16 + 4.5}" font-size="12.5" fill="#222">${t}</text>`;
+  });
+  // grey arrows: t_cc_tc_tx as long as TXD, t_cc_tc_rx up to the sync flip-flop, t_sync_rx from there to the CAN controller, t_tc_* along the transceiver
   s += arrow(xArrowTx, ccBottom, yTrx, grey, 4, 10) + arrow(xArrowTx, yTrx + 4, trx.y + trx.h - 1, grey, 4, 10)
-    + arrow(xArrowRx, yTrx, ccBottom, grey, 4, 10) + arrow(xArrowRx, trx.y + trx.h - 1, yTrx + 4, grey, 4, 10);
+    + arrow(xArrowRx, yTrx, ySync + hSync / 2 + 4, grey, 4, 10)
+    + arrow(xArrowRx, ySync + hSync / 2, ccBottom, grey, 4, 10) + arrow(xArrowRx, trx.y + trx.h - 1, yTrx + 4, grey, 4, 10);
+  // measurement points of TX_CC / RX_CC: at the CAN controller (TX_bus: see drawBus())
+  const names = cfg.view.rowNames;
+  s += probeSvg(xTxd, ccBottom, -1, names.txCc, c.tx_cc, { cableUp: true })
+    + probeSvg(xRxd, ccBottom, 1, names.rxCc, c.rx_cc, { cableUp: true });
   return s + '</svg>';
 }
 
@@ -226,17 +259,15 @@ function buildSetupNode(node) {
     setupParam('t_tc_tx', numInput(() => tc().t_tc_tx, (v) => { tc().t_tc_tx = v; }), ' ns'),
   ]);
   const df = setupParam('df [%]', numInput(() => node.df, (v) => { node.df = v; }, { step: 0.1 }));
-  df.classList.add('sim-setup-df');
   const right = el('div', { class: 'sim-setup-side' }, [
-    df,
+    el('div', { class: 'sim-setup-df' }, [
+      df,
+      setupParam('t_sync_rx', resultField(() => short(rxdSyncDelayNs(node), 2)), ' ns'),
+    ]),
     setupParam('t_cc_tc_rx', numInput(() => ch().t_cc_tc_rx, (v) => { ch().t_cc_tc_rx = v; }), ' ns'),
     setupParam('t_tc_rx', numInput(() => tc().t_tc_rx, (v) => { tc().t_tc_rx = v; }), ' ns'),
   ]);
   const schematic = htmlBox('sim-setup-schematic', nodeSchematicSvg());
-  const trxSvg = createSO8svg('SIC XL'); // same picture as in the configuration view
-  trxSvg.setAttribute('class', 'sim-setup-trx');
-  for (const [k, v] of [['x', SCH.trx.x], ['y', SCH.trx.y], ['width', SCH.trx.w], ['height', SCH.trx.h]]) trxSvg.setAttribute(k, v);
-  schematic.firstChild.append(trxSvg);
   const body = el('div', { class: 'sim-setup-body' }, [left, schematic, right]);
   return el('div', { class: 'sim-setup-node', style: `background:${cfg.view.colors.nodeBackgroundColor}` }, [head, body]);
 }
@@ -276,6 +307,11 @@ function drawBus(host, overlay) {
        + `<text x="${x + termW / 2}" y="${yBus + 5}" text-anchor="middle" font-size="13" font-weight="bold" fill="#37474f">Term Ω</text>`;
   }
   s += `<text x="${xMid}" y="${yBus - 10}" text-anchor="middle" font-size="15">CAN bus</text>`;
+  // measurement point of TX_bus: on the stub, below the transceiver pins
+  trx.forEach((r, i) => {
+    s += probeSvg(xs[i], r.bottom - box.top + 13, 1, cfg.view.rowNames.txBus, cfg.view.colors.tx_bus,
+      { tooltip: cfg.view.txBusTooltip });
+  });
   overlay.setAttribute('width', box.width);
   overlay.setAttribute('height', box.height);
   overlay.innerHTML = s;
@@ -292,6 +328,11 @@ function buildSetup() {
   const [n1, n2] = cfg.nodes.map(buildSetupNode);
   host.append(el('div', { class: 'sim-setup-nodes' }, [n1, el('div', { class: 'sim-setup-gap' }), n2]), bus, overlay);
   new ResizeObserver(() => drawBus(host, overlay)).observe(host);
+  // check box "show probes"
+  const probes = document.getElementById('sim-show-probes');
+  const showProbes = () => host.classList.toggle('sim-hide-probes', !probes.checked);
+  probes.addEventListener('change', showProbes);
+  showProbes();
 }
 
 // ---- Part 2: configuration view ---------------------------------------------
@@ -312,8 +353,9 @@ function buildInput1(node) {
   const group = el('div', { class: 'transceiver-group' });
   for (const [label, val] of [['FD', 'TFD'], ['SIC', 'TSIC'], ['SIC XL', 'TSICXL']]) {
     const b = el('button', { type: 'button', class: 'transceiver-btn', title: label });
-    b.append(createSO8svg(label));
-    if (val === node.transceiverType) b.classList.add('active');
+    const active = val === node.transceiverType;
+    b.innerHTML = `<svg width="60" height="45" viewBox="0 0 60 45">${so8Svg(label, { blue: active })}</svg>`;
+    if (active) b.classList.add('active');
     else { b.disabled = true; b.title = `${label}: not supported by the simulation yet`; }
     group.append(b);
   }
@@ -526,24 +568,16 @@ function buildNodeConfig(node) {
   ])]);
 }
 
-function buildBusConfig() {
-  const table = el('table', { class: 'sim-slider-table' }, [sliderRow('t_cable [ns]', () => cfg.bus, 't_cable')]);
-  return el('section', { class: 'sim-part sim-part-dark' }, [
-    el('h3', { class: 'sim-part-title', text: 'Bus Configuration' }),
-    el('div', { class: 'responsive-container' }, [column('settings-column', 'Bus Parameter', [table])]),
-  ]);
-}
-
 function buildConfig() {
   const host = document.getElementById('sim-config');
-  host.append(buildBusConfig(), ...cfg.nodes.map(buildNodeConfig));
+  host.append(...cfg.nodes.map(buildNodeConfig));
   setupToggle(host, 'sim-config-toggle', (v) => { configVisible = v; });
 }
 
-// Hidden by default (initial = false); onChange(visible) runs before the views are refreshed.
-function setupToggle(host, btnId, onChange = () => {}, initial = false) {
+// Hidden by default; onChange(visible) runs before the views are refreshed.
+function setupToggle(host, btnId, onChange = () => {}) {
   const btn = document.getElementById(btnId);
-  let visible = initial;
+  let visible = false;
   const show = () => {
     host.style.display = visible ? '' : 'none';
     btn.textContent = visible ? 'Hide' : 'Show';
@@ -565,16 +599,18 @@ function buildEvalNode(i) {
   const me = () => cfg.nodes[i];
   const far = () => cfg.nodes[1 - i];
   const oneWay = (from, to) => from.channel.t_cc_tc_tx + from.transceiver.t_tc_tx + cfg.bus.t_cable
-    + to.transceiver.t_tc_rx + to.channel.t_cc_tc_rx;
+    + to.transceiver.t_tc_rx + to.channel.t_cc_tc_rx + rxdSyncDelayNs(to);
   const propseg = () => me().bt.arb.prop * me().bt.arb.brp * 1000 / me().clkMHz;
   const rows = [
     [`t${a}_propseg`, propseg,
       `PropSeg_arb · BRP / f_clk${a}`, 'PropSeg duration (arbitration phase)'],
+    [`t${a}_sync_rx`, () => rxdSyncDelayNs(me()),
+      `${RXD_SYNC_STAGES} / (f_clk${a} · (1 + df${a}))`, 'RXD synchronization delay, worst case'],
     [`t${a}_cable_max`, () => propseg() / 2 - me().channel.t_cc_tc_tx - me().transceiver.t_tc_tx
-      - far().transceiver.t_tc_rx - far().channel.t_cc_tc_rx,
-      `t${a}_propseg / 2 - t${a}_cc_tc_tx - t${a}_tc_tx - t${b}_tc_rx - t${b}_cc_tc_rx`, 'maximum supported cable length'],
+      - far().transceiver.t_tc_rx - far().channel.t_cc_tc_rx - rxdSyncDelayNs(far()),
+      `t${a}_propseg / 2 - t${a}_cc_tc_tx - t${a}_tc_tx - t${b}_tc_rx - t${b}_cc_tc_rx - t${b}_sync_rx`, 'maximum supported cable length'],
     [`t_n${a}_n${b}`, () => oneWay(me(), far()),
-      `t${a}_cc_tc_tx + t${a}_tc_tx + t_cable + t${b}_tc_rx + t${b}_cc_tc_rx`, `Node ${a} ⇒ Node ${b} one way propagation delay`],
+      `t${a}_cc_tc_tx + t${a}_tc_tx + t_cable + t${b}_tc_rx + t${b}_cc_tc_rx + t${b}_sync_rx`, `Node ${a} ⇒ Node ${b} one way propagation delay`],
     ['t_round_trip', () => oneWay(me(), far()) + oneWay(far(), me()),
       `t_n${a}_n${b} + t_n${b}_n${a}`, 'round trip delay, with same transceivers it is 2 · t_one_way'],
   ];
@@ -597,8 +633,33 @@ function buildEval() {
 
 // ---- markers: cursor line with time readout, pinned markers -----------------
 
-// Pinned marker times (ns); kept across re-runs.
+// Pinned marker times (ns); kept across re-runs. The index is the letter of the marker (0 = A, 1 = B, ...),
+// null = letter is free (marker was removed); a new marker gets the first free letter.
 const pins = [];
+const isPin = (t) => Number.isFinite(t);
+
+function setPins(times) {
+  pins.length = 0;
+  if (Array.isArray(times)) pins.push(...times.map((t) => (isPin(t) ? t : null)));
+}
+
+function addPin(t) {
+  const free = pins.findIndex((p) => !isPin(p));
+  if (free >= 0) pins[free] = t;
+  else pins.push(t);
+}
+
+function removePin(i) {
+  pins[i] = null;
+  while (pins.length && !isPin(pins[pins.length - 1])) pins.pop();
+}
+
+// Pinned markers in time order: [{ t, name }]
+const sortedPins = () => pins.map((t, i) => ({ t, name: pinName(i) }))
+  .filter((p) => isPin(p.t)).sort((a, b) => a.t - b.t);
+
+// 0 = A ... 25 = Z, 26 = AA, ...
+const pinName = (i) => (i >= 26 ? pinName(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
 
 const fmtNs = (t) => `${t.toFixed(1)} ns`;
 
@@ -619,7 +680,7 @@ function placeMarker({ line, label }, x, text, delta = '') {
   if (delta) label.append(el('br'), el('b', { text: delta }));
 }
 
-// Phase error readout of a marker: one label per node just below its PE band.
+// Phase error readout of the mouse cursor (not of pinned markers): one label per node just below its PE band.
 // The PE at time t is the PE of the node's next synchronizing edge.
 function peLabels(m, color, count) {
   return Array.from({ length: count }, () => {
@@ -653,14 +714,12 @@ function setupMarkers(scroller, axis, m, pe) {
   scroller.appendChild(pinLayer);
   const drawPins = () => {
     pinLayer.innerHTML = '';
-    pins.sort((a, b) => a - b).forEach((t, i) => {
+    sortedPins().forEach(({ t, name }, i, all) => {
       const mk = markerEl(m, m.pinColor, m.pinWidth);
-      const delta = i > 0 ? `Δ ${fmtNs(t - pins[i - 1])}` : '';
-      placeMarker(mk, tToX(t), fmtNs(t), delta);
+      const delta = i > 0 ? `Δ ${fmtNs(t - all[i - 1].t)}` : '';
+      placeMarker(mk, tToX(t), `${name}: ${fmtNs(t)}`, delta);
       mk.label.style.top = '2px';
-      const peLab = peLabels(m, m.pinColor, pe.nodes.length);
-      placePeLabels(peLab, tToX(t), t, pe);
-      pinLayer.append(mk.line, mk.label, ...peLab);
+      pinLayer.append(mk.line, mk.label);
     });
   };
 
@@ -673,8 +732,8 @@ function setupMarkers(scroller, axis, m, pe) {
   scroller.addEventListener('mousemove', (e) => {
     const x = contentX(e);
     const t = xToT(x);
-    const last = pins.length ? pins[pins.length - 1] : null;
-    const delta = last === null ? '' : `Δ ${fmtNs(t - last)}`;
+    const last = sortedPins().pop();
+    const delta = last ? `Δ ${fmtNs(t - last.t)}` : '';
     placeMarker(cursor, x, fmtNs(t), delta);
     cursor.line.style.display = cursor.label.style.display = 'block';
     placePeLabels(cursorPe, x, t, pe);
@@ -686,9 +745,9 @@ function setupMarkers(scroller, axis, m, pe) {
   // Click pins a marker; clicking near an existing pin removes it.
   scroller.addEventListener('click', (e) => {
     const x = contentX(e);
-    const hit = pins.findIndex((t) => Math.abs(tToX(t) - x) <= m.snapPx);
-    if (hit >= 0) pins.splice(hit, 1);
-    else pins.push(xToT(x));
+    const hit = pins.findIndex((t) => isPin(t) && Math.abs(tToX(t) - x) <= m.snapPx);
+    if (hit >= 0) removePin(hit);
+    else addPin(xToT(x));
     drawPins();
   });
   drawPins();
@@ -775,7 +834,7 @@ function render(anchor) {
   const scroller = out.querySelector('.sim-node-scroller');
   const axis = timeAxis(lastResult, vc);
   scroller.scrollLeft = anchor ? axis.left + anchor.t * axis.pxPerNs - anchor.offsetPx : prevScroll;
-  // No PE readout at the markers while the Phase error band is hidden.
+  // No PE readout at the cursor while the Phase error band is hidden.
   const peYs = out.querySelector('.sim-figure').dataset.peY.split(',').filter(Boolean).map(Number);
   setupMarkers(scroller, axis, cfg.view.marker, { ys: peYs, nodes: lastResult.nodes.slice(0, peYs.length) });
   setupWheel(scroller, axis);
@@ -852,7 +911,7 @@ function applySettingsFromHash() {
     const s = JSON.parse(raw);
     cfg.nodes.forEach((n, i) => mergeKnown(n, s.nodes?.[i]));
     mergeKnown(cfg.bus, s.bus);
-    if (Array.isArray(s.pins)) pins.push(...s.pins.filter((t) => Number.isFinite(t)));
+    setPins(s.pins);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn('[Warning] Invalid settings in link:', e);
@@ -873,8 +932,7 @@ function loadExample(example) {
   mergeKnown(cfg.bus, example.bus);
   showSicTime = example.showSicTime === true;
   showPhaseError = example.showPhaseError === true;
-  pins.length = 0;
-  if (Array.isArray(example.markers)) pins.push(...example.markers.filter((t) => Number.isFinite(t)));
+  setPins(example.markers);
   changed();
 }
 
@@ -929,7 +987,7 @@ function buildExamples() {
       column('settings-column', 'Description', [desc]),
     ]),
   ]));
-  setupToggle(host, 'sim-example-toggle', undefined, true);
+  setupToggle(host, 'sim-example-toggle');
 }
 
 async function copyShareLink(button) {

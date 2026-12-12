@@ -123,6 +123,26 @@
   pointer-events: none;
 }
 
+/* "Setup" + check box "show probes"; heading like .sim-part > h2 */
+.sim-setup-title-bar {
+  margin-bottom: 0.625em;
+}
+
+.sim-setup-title-bar h2 {
+  margin: 0;
+  font-size: 1.25em;
+}
+
+.sim-setup.sim-hide-probes .sim-probe {
+  display: none;
+}
+
+/* probes: tooltip also on the overlay */
+.sim-probe {
+  pointer-events: auto;
+  cursor: default;
+}
+
 /* Node 1 left aligned; Node 2 follows the page width, gap between the nodes limited */
 .sim-setup-nodes {
   display: flex;
@@ -177,7 +197,7 @@ input[type="checkbox"].input-field {
   gap: 6px;
 }
 
-/* rows = rows of the schematic (SCH in sim_main.js): above TXD/RXD | TXD/RXD | transceiver */
+/* rows next to the schematic (SCH in sim_main.js): rates, df | TXD/RXD | transceiver */
 .sim-setup-side {
   display: grid;
   grid-template-rows: 100px 73px 59px;
@@ -205,9 +225,18 @@ input[type="checkbox"].input-field {
   gap: 4px;
 }
 
-/* same height as "Arb. [kbit/s]" */
+/* df: same height as "Arb. [kbit/s]"; t_sync_rx: above t_cc_tc_rx */
 .sim-setup-df {
-  align-self: start;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* t_sync_rx: lower edge of the field = lower edge of the sync flip-flop = start of its arrow */
+.sim-setup-df > :last-child {
+  position: relative;
+  top: 15px;
 }
 
 /* bus (drawn on the overlay): wire at 28 px (drawBus in sim_main.js), t_cable directly below */
@@ -282,10 +311,6 @@ input[type="checkbox"].input-field {
 .transceiver-btn:disabled {
   cursor: not-allowed;
   opacity: 0.4;
-}
-
-.transceiver-btn.active .ic-body {
-  fill: #007acc;
 }
 
 /* ---- part 3: result ---- */

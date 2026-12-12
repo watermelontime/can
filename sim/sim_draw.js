@@ -72,6 +72,16 @@ function rowLabel(text, y, h, fontSize) {
   return `<text x="6" y="${textY(y, h, fontSize)}" font-size="${fontSize}" fill="#444">${esc(text)}</text>`;
 }
 
+// Waveform name as a badge in the waveform color, same look as the probe grips in the setup.
+function waveLabel(text, y, h, color, tooltip) {
+  const w = 48;
+  const bh = 18;
+  return `<g>${tooltip ? `<title>${esc(tooltip)}</title>` : ''}`
+    + `<rect x="6" y="${y + (h - bh) / 2}" width="${w}" height="${bh}" rx="4" fill="${color}" />`
+    + `<text x="${6 + w / 2}" y="${textY(y, h, 11.5)}" text-anchor="middle" font-size="11.5" font-weight="bold" `
+    + `fill="#fff">${esc(text)}</text></g>`;
+}
+
 function stateColor(state, colors) {
   if (state === STATE_FAST_TX) return colors.stateFastTx;
   if (state === STATE_FAST_RX) return colors.stateFastRx;
@@ -214,7 +224,7 @@ function drawNode(node, result, view, y0) {
   const wavesTop = y + 6;
   const rows = [
     { label: names.txCc, sig: node.txcc, color: colors.tx_cc },
-    { label: names.txBus, sig: node.txbus, color: colors.tx_bus, hiZ: node.txHiZ, actRec: node.txActRec },
+    { label: names.txBus, sig: node.txbus, color: colors.tx_bus, hiZ: node.txHiZ, actRec: node.txActRec, tooltip: view.txBusTooltip },
     { label: names.rxCc, sig: node.rxcc, color: colors.rx_cc, actRec: node.rxActRec },
   ];
   const WAVE_H = view.waveHeight;
@@ -233,7 +243,7 @@ function drawNode(node, result, view, y0) {
   let yy = wavesTop;
   let waves = '';
   for (const r of rows) {
-    labels += rowLabel(r.label, yy, WAVE_H, fs);
+    labels += waveLabel(r.label, yy, WAVE_H, r.color, r.tooltip);
     for (const a of view.showSicTime ? r.actRec || [] : []) {
       const x0 = x(a.t0);
       const w = x(Math.min(a.t1, t1)) - x0;

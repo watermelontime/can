@@ -1,16 +1,17 @@
 // All rights reserved. (c) 2026 //
 // =============================================================================
 // sim_engine.js — clocked co-simulation of both nodes (spec §12).
-// Each node's BTL, BSP and PWM encoder tick on the node's own clock (incl. df).
+// Each node's RXD synchronizer, BTL, BSP and PWM encoder tick on the node's own clock (incl. df).
 // Clock ticks of both nodes are processed in global time order; transceivers,
 // channel and bus are evaluated online from the edges produced so far. All
-// paths have a positive delay, so every RX_CC sample only depends on the past.
+// paths have a positive delay, so every RXD sample only depends on the past.
 // =============================================================================
 
 import { DOMINANT, RECESSIVE, derivePwm, bitLenNs } from './sim_bittiming.js';
 import { buildBitSequence, Bsp } from './sim_bsp.js';
 import { Btl } from './sim_btl.js';
 import { PwmEncoder } from './sim_pwm.js';
+import { RxdSync } from './sim_rxd_sync.js';
 import { Transceiver, STATE_SIC } from './sim_transceiver.js';
 import {
   levelAt, dominantIn, pushEdge, delaySignal, wiredAnd,
@@ -27,6 +28,7 @@ class SimNode {
     this.pending = false;  // synced to a foreign SOF, own transmission not started yet
     this.roles = [{ t: 0, role: 'idle' }];
     this.btl = new Btl(node);
+    this.rxdSync = new RxdSync(this.btl.clkPer);
     this.bsp = new Bsp(ownSeq, otherSeq);
     const pwm = derivePwm(node);
     this.pwm = pwm ? new PwmEncoder(pwm) : null;
@@ -52,10 +54,9 @@ class SimNode {
 
   // Idle: evaluate RX_CC at the end of every (arb) tq; a recessive->dominant
   // edge is a hard sync, the edge tq becomes the SyncSeg of the SOF.
-  idleTick(t, rxAt) {
+  idleTick(t, level) {
     const brp = this.node.bt.arb.brp;
     if (this.k === 0 || this.k % brp !== 0) return;
-    const level = rxAt(t);
     const edge = this.btl.prevRx === RECESSIVE && level === DOMINANT;
     this.btl.prevRx = level;
     if (!edge) return;
@@ -135,10 +136,12 @@ class SimNode {
     }
   }
 
-  tick(t, rxAt) {
+  // rxdAt(t) = RXD level at time t (input of the synchronizer).
+  tick(t, rxdAt) {
+    const rx = this.rxdSync.clock(t, rxdAt); // RX_CC level seen by the CAN controller
     if (this.idle) {
       // An edge seen in the elapsed tq has priority over a transmission start at this tick.
-      this.idleTick(t, rxAt);
+      this.idleTick(t, rx);
       if (this.idle) {
         if (t < this.txStartT) {
           this.k++;
@@ -172,7 +175,7 @@ class SimNode {
           });
         },
       };
-      const ev = this.btl.clock(() => rxAt(t), ctx);
+      const ev = this.btl.clock(() => rx, ctx);
       if (ev?.hardSync) this.hardSync(t, ev.hardSync);
       else if (ev?.sp) this.samplePoint(t, ev.rx);
       else if (ev?.end) this.endBit(t - ev.carry * this.btl.tqNs, ev.carry);
@@ -215,7 +218,7 @@ function segments(rec) {
 //   late edge  (after the SyncSeg, before the SP): PE = edge - SyncSeg right end > 0
 //   early edge (after the SP):                     PE = edge - nominal bit end   < 0
 //   edge in the SyncSeg:                           PE = 0
-// The exact edge time is taken from RX_CC (the BTL sees it at the end of the edge tq).
+// The edge time is taken from RX_CC, i.e. it is a clock edge of the node (the BTL sees it at the end of the edge tq).
 // [from, to] = time span for which this edge is "the next synchronizing edge"; it
 // does not reach back over bits in which the node does not synchronize.
 function phaseErrors(m, rxcc) {
@@ -225,7 +228,7 @@ function phaseErrors(m, rxcc) {
   let j = 0;
   let from = m.bits.length ? m.bits[0].t0 : 0;
   for (const s of m.syncEdges) {
-    while (j < rxcc.length && rxcc[j].t <= s.t + eps) j++;
+    while (j < rxcc.length && rxcc[j].t < s.t - eps) j++;
     let tEdge = s.t;
     for (let k = j - 1; k >= 0 && rxcc[k].t > s.t - s.tq - eps; k--) {
       if (rxcc[k].v === DOMINANT) { tEdge = rxcc[k].t; break; }
@@ -250,9 +253,9 @@ export function runSimulation(cfg) {
   );
   const maxT = 2 * nominal + 10000 + Math.max(...nodes.map((m) => m.txStartT));
 
-  // RX_CC level of node i at time t: own TX_bus directly, far TX_bus after
+  // RXD level of node i at time t (input of the synchronizer): own TX_bus directly, far TX_bus after
   // t_cable, then t_tc_rx with rising-edge asymmetry, then t_cc_tc_rx.
-  const rxAt = (i) => (t) => {
+  const rxdAt = (i) => (t) => {
     const me = nodes[i].trx;
     const far = nodes[1 - i].trx;
     const trx = me.trx;
@@ -266,7 +269,7 @@ export function runSimulation(cfg) {
     const lv = (tau) => Math.min(levelAt(me.txbus, tau), levelAt(far.txbus, tau - c));
     return Math.max(lv(y), lv(y - a));
   };
-  const rxFns = nodes.map((_, i) => rxAt(i));
+  const rxdFns = nodes.map((_, i) => rxdAt(i));
 
   for (;;) {
     let n = null;
@@ -274,7 +277,7 @@ export function runSimulation(cfg) {
     if (!n || n.nextT > maxT) break;
     const t = n.nextT;
     for (const m of nodes) m.trx.advanceTo(t);
-    n.tick(t, rxFns[n.idx]);
+    n.tick(t, rxdFns[n.idx]);
   }
 
   let busTotalT = 0;
@@ -283,9 +286,13 @@ export function runSimulation(cfg) {
     for (const r of m.bits) busTotalT = Math.max(busTotalT, r.t1);
   }
   for (const m of nodes) m.trx.advanceTo(busTotalT);
+  // The synchronizer of a finished node continues to run (RX_CC waveform up to the end).
+  for (const m of nodes) {
+    for (; m.nextT <= busTotalT; m.k++) m.rxdSync.clock(m.nextT, rxdFns[m.idx]);
+  }
 
-  // RX_CC edges for drawing (same transformation as rxAt).
-  const buildRxCc = (i) => {
+  // RXD edges for drawing (same transformation as rxdAt).
+  const buildRxd = (i) => {
     const me = nodes[i].trx;
     const trx = me.trx;
     const seen = wiredAnd(me.txbus, delaySignal(nodes[1 - i].trx.txbus, c));
@@ -304,7 +311,16 @@ export function runSimulation(cfg) {
     const roleSegs = m.roles
       .map((r, j) => ({ t0: r.t, t1: m.roles[j + 1]?.t ?? busTotalT, role: r.role }))
       .filter((s) => s.t1 > s.t0);
-    const rxcc = buildRxCc(i);
+    const { rxcc } = m.rxdSync;
+    // "Active recessive" phases on RXD: own phases plus the far node's phases after t_cable, through the own
+    // RX path. The start is a rising edge, so it gets the RX asymmetry like the RXD edge (buildRxd); the end does not.
+    const rxdPhases = (segs, extra) => segs.map(({ t0, t1 }) => {
+      let s = t0 + extra + m.trx.trx.t_tc_rx;
+      s += m.trx.stateAt(s) === STATE_SIC ? m.trx.trx.a_sic_rx : m.trx.trx.a_fast_rx;
+      const e = t1 + extra + m.trx.trx.t_tc_rx;
+      return { t0: s + m.ch.t_cc_tc_rx, t1: e + m.ch.t_cc_tc_rx };
+    }).filter((r) => r.t1 > r.t0);
+    const rxdActRec = [...rxdPhases(actRec[i], 0), ...rxdPhases(actRec[1 - i], c)];
     return {
       label: m.node.label,
       role: m.bsp.role,
@@ -317,23 +333,16 @@ export function runSimulation(cfg) {
       pe: phaseErrors(m, rxcc),
       txcc: m.txcc,
       txbus: m.trx.txbus,
-      rxcc,
+      rxd: buildRxd(i),  // before the synchronizer (not drawn yet)
+      rxcc,              // after the synchronizer
       txState: m.trx.segments(busTotalT),
       txPre: m.trx.preSegments(busTotalT),
       txHiZ: m.trx.hiZSegments(busTotalT),
       txActRec: actRec[i],
-      // Own phases plus the far node's phases after t_cable, through the own RX path. The start is a
-      // rising edge, so it gets the RX asymmetry like the RX_CC edge (buildRxCc); the end does not.
-      rxActRec: (() => {
-        const me = m.trx;
-        const rx = (segs, extra) => segs.map(({ t0, t1 }) => {
-          let s = t0 + extra + me.trx.t_tc_rx;
-          s += me.stateAt(s) === STATE_SIC ? me.trx.a_sic_rx : me.trx.a_fast_rx;
-          const e = t1 + extra + me.trx.t_tc_rx;
-          return { t0: s + m.ch.t_cc_tc_rx, t1: e + m.ch.t_cc_tc_rx };
-        }).filter((r) => r.t1 > r.t0);
-        return [...rx(actRec[i], 0), ...rx(actRec[1 - i], c)];
-      })(),
+      rxdActRec,
+      rxActRec: rxdActRec
+        .map(({ t0, t1 }) => ({ t0: m.rxdSync.outTime(t0), t1: m.rxdSync.outTime(t1) }))
+        .filter((r) => r.t1 > r.t0),
       errorAt: m.errorAt,
     };
   });

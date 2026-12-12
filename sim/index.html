@@ -38,14 +38,17 @@
 
     <!-- Part 1: Setup (built by sim_main.js) -->
     <section class="sim-part sim-part-light">
-      <h2>Setup</h2>
+      <div class="sim-part-head sim-setup-title-bar">
+        <h2>Setup</h2>
+        <label class="sim-zoom-info"><input type="checkbox" id="sim-show-probes" checked> show probes</label>
+      </div>
       <div id="sim-setup" class="sim-setup"></div>
     </section>
 
     <!-- Example configurations (options from EXAMPLE_CONFIGS in sim_config.js) -->
     <div class="sim-config-head">
       <h2>Example Configurations</h2>
-      <button type="button" id="sim-example-toggle" class="styled-button">Hide</button>
+      <button type="button" id="sim-example-toggle" class="styled-button">Show</button>
     </div>
     <div id="sim-example"></div>
 
