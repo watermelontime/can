@@ -7,6 +7,7 @@
 
 import {
   defaultConfig, validateConfig, BT_PRESETS, applyPreset, SLIDER_RANGES, EXAMPLE_CONFIGS,
+  PROBE_KEYS, defaultProbes,
 } from './sim_config.js';
 import { runSimulation } from './sim_engine.js';
 import { renderResult, timeAxis } from './sim_draw.js';
@@ -15,7 +16,7 @@ import * as drawBt from '../draw_bits_svg.js';
 import { RXD_SYNC_STAGES, rxdSyncDelayNs } from './sim_rxd_sync.js';
 import { chipSvg, so8Svg } from './sim_chip.js';
 
-const APP_VERSION = 'V0.4.0';
+const APP_VERSION = 'V0.5.0';
 const cfg = defaultConfig();
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -150,21 +151,24 @@ const SCH = {
 
 // Oscilloscope probe marking a measurement point of the waveforms: tip at (x, y), body to the
 // right (dir = 1) or left (dir = -1), signal name on the grip, cable running outwards, up or down.
-function probeSvg(x, y, dir, name, color, { cableUp = false, tooltip = '' } = {}) {
+// key = probe key (PROBE_KEYS); probes not selected are hidden (showSelectedProbes).
+// The grip gets longer for long names (default length for names up to 6 characters).
+function probeSvg(key, x, y, dir, name, color, { cableUp = false, tooltip = '' } = {}) {
   const dark = '#444';
   const edge = 'stroke="#fff" stroke-width="1.2"'; // white outline: visible on the black MCU
-  const cable = cableUp ? 'M76 0 C 86 0 93 -8 101 -19' : 'M76 0 C 85 0 88 3 94 7';
-  return `<g class="sim-probe">${tooltip ? `<title>${tooltip}</title>` : ''}`
+  const d = Math.max(0, Math.ceil(String(name).length * 7.2 + 6 - 44)); // extra grip length
+  const cable = cableUp ? `M${76 + d} 0 C ${86 + d} 0 ${93 + d} -8 ${101 + d} -19` : `M${76 + d} 0 C ${85 + d} 0 ${88 + d} 3 ${94 + d} 7`;
+  return `<g class="sim-probe" data-probe="${key}">${tooltip ? `<title>${tooltip}</title>` : ''}`
     + `<g transform="translate(${x} ${y}) scale(${dir} 1)">`
     + `<path d="${cable}" fill="none" stroke="#fff" stroke-width="5.5"/>`
     + `<path d="${cable}" fill="none" stroke="${dark}" stroke-width="3"/>`
     + `<path d="M0 0 L11 -1.6 V1.6 Z" fill="#aaa" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>` // needle
     + `<path d="M10 -2.5 L20 -6.5 V6.5 L10 2.5 Z" fill="${dark}" ${edge}/>`                               // nose
-    + `<path d="M69 -5.5 L78 -3 V3 L69 5.5 Z" fill="${dark}" ${edge}/>`                                   // strain relief
-    + `<path d="M22 -8 H66 Q71 -8 71 -4 V4 Q71 8 66 8 H22 Z" fill="${color}" ${edge}/>`                   // grip
-    + `<path d="M23 -6 H66" stroke="#fff" stroke-opacity="0.35" stroke-width="2"/>`
+    + `<path d="M${69 + d} -5.5 L${78 + d} -3 V3 L${69 + d} 5.5 Z" fill="${dark}" ${edge}/>`              // strain relief
+    + `<path d="M22 -8 H${66 + d} Q${71 + d} -8 ${71 + d} -4 V4 Q${71 + d} 8 ${66 + d} 8 H22 Z" fill="${color}" ${edge}/>` // grip
+    + `<path d="M23 -6 H${66 + d}" stroke="#fff" stroke-opacity="0.35" stroke-width="2"/>`
     + `<rect x="19" y="-11" width="5" height="22" rx="2" fill="${dark}" ${edge}/></g>`                    // finger guard
-    + `<text x="${x + dir * 47.5}" y="${y + 4}" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#fff">${name}</text></g>`;
+    + `<text x="${x + dir * (47.5 + d / 2)}" y="${y + 4}" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#fff">${name}</text></g>`;
 }
 
 // MCU with CAN controller, TXD/RXD (CAN controller <=> transceiver), grey delay arrows.
@@ -196,7 +200,7 @@ function nodeSchematicSvg() {
   // white outline inside the black MCU package
   const yTrx = trx.y + 1; // top of the transceiver pins
   const yMcu = mcu.y + mcu.h;
-  const yLabel = (yMcu + 8 + yTrx) / 2 + 5;
+  const yLabel = yMcu + 21; // directly below the MCU pins; TXD_TC / RXD_TC probes below
   s += `<line x1="${xTxd}" y1="${ccBottom}" x2="${xTxd}" y2="${yMcu}" stroke="#fff" stroke-width="5.5"/>`
     + `<line x1="${xRxd}" y1="${ccBottom + 5}" x2="${xRxd}" y2="${yMcu}" stroke="#fff" stroke-width="5.5"/>`
     + `<polygon points="${xRxd - 9},${ccBottom + 11} ${xRxd + 9},${ccBottom + 11} ${xRxd},${ccBottom - 2}" fill="#fff"/>`;
@@ -221,10 +225,14 @@ function nodeSchematicSvg() {
   s += arrow(xArrowTx, ccBottom, yTrx, grey, 4, 10) + arrow(xArrowTx, yTrx + 4, trx.y + trx.h - 1, grey, 4, 10)
     + arrow(xArrowRx, yTrx, ySync + hSync / 2 + 4, grey, 4, 10)
     + arrow(xArrowRx, ySync + hSync / 2, ccBottom, grey, 4, 10) + arrow(xArrowRx, trx.y + trx.h - 1, yTrx + 4, grey, 4, 10);
-  // measurement points of TX_CC / RX_CC: at the CAN controller (TX_bus: see drawBus())
+  // measurement points: TX_CC / RX_CC at the CAN controller, RX_syn at the input of the sync flip-flop,
+  // TXD_TC / RXD_TC at the transceiver pins (tip of the TXD arrow / start of the RXD arrow) (TX_bus / Vdiff: see drawBus())
   const names = cfg.view.rowNames;
-  s += probeSvg(xTxd, ccBottom, -1, names.txCc, c.tx_cc, { cableUp: true })
-    + probeSvg(xRxd, ccBottom, 1, names.rxCc, c.rx_cc, { cableUp: true });
+  s += probeSvg('txCc', xTxd, ccBottom, -1, names.txCc, c.tx_cc, { cableUp: true })
+    + probeSvg('rxCc', xRxd, ccBottom, 1, names.rxCc, c.rx_cc, { cableUp: true })
+    + probeSvg('rxdSyncIn', xRxd, ySync + hSync / 2 + 7, 1, names.rxdSyncIn, c.rx_cc)
+    + probeSvg('txdTc', xTxd, yTrx, -1, names.txdTc, c.tx_cc)    // at the tip of the TXD arrow
+    + probeSvg('rxdTc', xRxd, yTrx, 1, names.rxdTc, c.rx_cc);    // at the start of the RXD arrow, same height
   return s + '</svg>';
 }
 
@@ -289,6 +297,26 @@ function twisted(x0, y0, x1, y1) {
   return wire(Math.PI, cfg.view.colors.canBusColorWire2, 2) + wire(0, cfg.view.colors.canBusColorWire1, 2);
 }
 
+// Only the probes selected in the "Probes" menu are drawn in the Setup.
+function showSelectedProbes() {
+  for (const g of document.querySelectorAll('#sim-setup [data-probe]')) {
+    g.style.display = cfg.probes[g.dataset.probe] ? '' : 'none';
+  }
+}
+
+// "Probes" menu (gear right of the Setup title): one check box per probe, in signal order.
+function buildProbeMenu() {
+  const menu = document.getElementById('sim-probe-menu');
+  const list = menu.querySelector('.sim-probe-list');
+  for (const k of PROBE_KEYS) {
+    const cb = bind(el('input', { type: 'checkbox' }), 'check', () => cfg.probes[k], (v) => { cfg.probes[k] = v; });
+    list.append(el('label', {}, [cb, ` ${cfg.view.rowNames[k]}`]));
+  }
+  views.push(showSelectedProbes);
+  // close when clicking outside of the menu
+  document.addEventListener('click', (e) => { if (!menu.contains(e.target)) menu.open = false; });
+}
+
 // Bus, stubs and terminations are drawn on an overlay measured from the layout.
 function drawBus(host, overlay) {
   const box = host.getBoundingClientRect();
@@ -309,12 +337,14 @@ function drawBus(host, overlay) {
   s += `<text x="${xMid}" y="${yBus - 10}" text-anchor="middle" font-size="15">CAN bus</text>`;
   // measurement point of TX_bus: on the stub, below the transceiver pins
   trx.forEach((r, i) => {
-    s += probeSvg(xs[i], r.bottom - box.top + 13, 1, cfg.view.rowNames.txBus, cfg.view.colors.tx_bus,
-      { tooltip: cfg.view.txBusTooltip });
+    s += probeSvg('txBus', xs[i], r.bottom - box.top + 13, 1, cfg.view.rowNames.txBus, cfg.view.colors.tx_bus,
+      { tooltip: cfg.view.txBusTooltip })
+      + probeSvg('busVdiff', xs[i], r.bottom - box.top + 13, -1, cfg.view.rowNames.busVdiff, cfg.view.colors.tx_bus);
   });
   overlay.setAttribute('width', box.width);
   overlay.setAttribute('height', box.height);
   overlay.innerHTML = s;
+  showSelectedProbes();
   host.querySelector('.sim-setup-cable').style.left = `${xMid}px`; // centered below the bus
 }
 
@@ -333,6 +363,7 @@ function buildSetup() {
   const showProbes = () => host.classList.toggle('sim-hide-probes', !probes.checked);
   probes.addEventListener('change', showProbes);
   showProbes();
+  buildProbeMenu();
 }
 
 // ---- Part 2: configuration view ---------------------------------------------
@@ -760,8 +791,10 @@ let zoomPx = null;
 let lastResult = null;
 let showSicTime = false;
 let showPhaseError = false;
+let showCanClock = false;
+let showTransceiver = true;
 
-const viewCfg = () => ({ ...cfg, view: { ...cfg.view, dataBitPx: zoomPx, showSicTime, showPhaseError } });
+const viewCfg = () => ({ ...cfg, view: { ...cfg.view, dataBitPx: zoomPx, showSicTime, showPhaseError, showCanClock, showTransceiver, probes: cfg.probes } });
 
 // Zoom so that time t stays at offsetPx from the left edge of the visible area.
 function zoomTo(px, t, offsetPx) {
@@ -791,6 +824,12 @@ function buildZoomBar(bar, getScroller) {
   const pe = el('input', { type: 'checkbox' });
   pe.checked = showPhaseError;
   pe.addEventListener('change', () => { showPhaseError = pe.checked; render(); });
+  const clk = el('input', { type: 'checkbox' });
+  clk.checked = showCanClock;
+  clk.addEventListener('change', () => { showCanClock = clk.checked; render(); });
+  const tc = el('input', { type: 'checkbox' });
+  tc.checked = showTransceiver;
+  tc.addEventListener('change', () => { showTransceiver = tc.checked; render(); });
   bar.append(
     btn('−', 'Zoom out', () => centerZoom(1 / z.step)),
     btn('+', 'Zoom in', () => centerZoom(z.step)),
@@ -798,6 +837,8 @@ function buildZoomBar(bar, getScroller) {
     el('span', { class: 'sim-zoom-info', text: `Scroll (horizontal): wheel, Zoom: CTRL + wheel (data bit = ${zoomPx.toFixed(1)} px)` }),
     el('label', { class: 'sim-zoom-info' }, [sic, ' SIC active recessive']),
     el('label', { class: 'sim-zoom-info' }, [pe, ' Phase Error']),
+    el('label', { class: 'sim-zoom-info' }, [clk, ' CAN clock']),
+    el('label', { class: 'sim-zoom-info' }, [tc, ' Transceiver']),
   );
 }
 
@@ -883,6 +924,7 @@ function userSettings() {
   return {
     nodes: cfg.nodes.map((n) => Object.fromEntries(NODE_KEYS.map((k) => [k, n[k]]))),
     bus: cfg.bus,
+    probes: cfg.probes,
     pins,
   };
 }
@@ -911,6 +953,7 @@ function applySettingsFromHash() {
     const s = JSON.parse(raw);
     cfg.nodes.forEach((n, i) => mergeKnown(n, s.nodes?.[i]));
     mergeKnown(cfg.bus, s.bus);
+    mergeKnown(cfg.probes, s.probes);
     setPins(s.pins);
   } catch (e) {
     // eslint-disable-next-line no-console
@@ -932,6 +975,9 @@ function loadExample(example) {
   mergeKnown(cfg.bus, example.bus);
   showSicTime = example.showSicTime === true;
   showPhaseError = example.showPhaseError === true;
+  showTransceiver = example.showTransceiver !== false;
+  Object.assign(cfg.probes, defaultProbes());
+  mergeKnown(cfg.probes, example.probes);
   setPins(example.markers);
   changed();
 }

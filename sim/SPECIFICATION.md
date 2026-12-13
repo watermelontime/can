@@ -1,6 +1,6 @@
-# CAN Bus Simulator — Specification V0.3
+# CAN Bus Simulator — Specification V0.5
 
-> Status: **Implemented (V0.4.0), under development.**
+> Status: **Implemented (V0.5.0).**
 > Folder: `sim/`. Fourth tool of the CAN Tools website.
 
 ---
@@ -16,7 +16,7 @@ Each node starts transmitting at t = 0 or after its own configurable delay
 history (static, one-shot) and renders, **per node**:
 
 - **A hierarchical state trace** (transmitter/receiver → phase → field → bit → bit-phase + SP).
-- **Three digital waveforms:** `TX_CC`, `TX_bus`, `RX_CC`.
+- **Digital waveforms of the selected probes** (default `TX_CC`, `TX_bus`, `RX_CC`; further probes `TXD_TC`, `Vdiff`, `RXD_TC`, `RX_syn`, §13.2).
 
 The visual style is similar to (not identical to) the Frame Generator figures in
 "real arb/data bit ratio" mode. Bit-phase segmentation is drawn **discreetly** using
@@ -28,6 +28,10 @@ The reference sketches live in [simulation_sketch.pptx](simulation_sketch.pptx):
 - **Slide 2** = per-node trace + waveform layout.
 
 The CAN standard reference is [ISO11898-1_2024_FINAL.PDF](ISO11898-1_2024_FINAL.PDF).
+
+A **Help** link in the page header (as in the other tools) opens a modal dialog with a short user guide
+(steps, Simulation Result, limitations of the model incl. "Vdiff is display only" (§10.6), share link).
+It closes with "Close", Esc or a click outside the dialog.
 
 ---
 
@@ -49,6 +53,7 @@ The CAN standard reference is [ISO11898-1_2024_FINAL.PDF](ISO11898-1_2024_FINAL.
 - No CAN CC / CAN FD frames.
 - No bit-error injection UI beyond what the configurable frame fields allow.
 - No message/retransmission logic, no IFS/intermission handling beyond EOF.
+- No analog bus model: `Vdiff` (§10.6) is display only; the bus is a digital wired-AND with infinitely steep edges.
 
 ---
 
@@ -131,8 +136,16 @@ The page consists of five parts (layout per Slide 1):
    - Measurement points of the waveforms are marked in each node by an oscilloscope probe; its grip has the waveform color and
      carries the waveform name: `TX_CC` / `RX_CC` at the upper end of the TXD / RXD arrow (at the CAN controller, for `RX_CC` = output of "sync"; cable running outwards and up),
      `TX_bus` on the stub directly below the transceiver. The `TX_bus` probe has a tooltip (`view.txBusTooltip`): it is the level
-     driven by this node, not the resulting bus level. The check box **"show probes"** (right of the heading "Setup", default on)
-     shows / hides all probes; it is not part of the share link.
+     driven by this node, not the resulting bus level. Further probes: `TXD_TC` at the tip of the TXD arrow, `RXD_TC` at the start of
+     the RXD arrow (both at the transceiver pins, same height), `RX_syn` on RXD at the input of "sync", `Vdiff` on the stub opposite of `TX_bus`.
+     The grip gets longer for long names.
+   - **"⚙ Probes"** (right of the heading "Setup"): drop-down with one check box per probe, in signal order
+     `TX_CC`, `TXD_TC`, `TX_bus`, `Vdiff`, `RXD_TC`, `RX_syn`, `RX_CC` (`PROBE_KEYS`, `cfg.probes`).
+     Default: `TX_CC`, `TX_bus`, `RX_CC`. Only selected probes are drawn in the Setup and shown as waveforms in the
+     Simulation Result (§13.2). The selection is part of the share link (`probes`) and can be set by an example
+     (`probes`, omitted keys keep their default). Clicking outside closes the drop-down.
+   - The check box **"show probes"** (right of "⚙ Probes", default on) only shows / hides the probe symbols in the Setup;
+     it is not part of the share link.
    - CAN bus: twisted pair in the colors `canBusColorWire1` / `canBusColorWire2` (`view.colors` in `sim_config.js`; default: color of `TX_bus` and white), terminations "Term Ω", `t_cable` directly below the bus.
    - Node 1 is left aligned; the gap between Node 1 and Node 2 follows the page width, but is at most 800 px.
 2. **Example Configurations** (hide/show button, hidden by default, green):
@@ -140,7 +153,7 @@ The page consists of five parts (layout per Slide 1):
      `EXAMPLE_CONFIGS` (`sim_config.js`). Loading resets all parameters to their defaults and then applies
      the values given in the example; omitted parameters keep their default. Besides the node and bus
      parameters (incl. `txStartDelay` of each node) an example can set `showSicTime` ("SIC active recessive", default off), `showPhaseError` ("Phase Error",
-     default off) and `markers` (list of pinned marker times in ns, default none).
+     default off), `showTransceiver` ("Transceiver", default on), `probes` (probe selection, §6) and `markers` (list of pinned marker times in ns, default none).
    - Column **Description**: shows the `description` of the example currently selected in the drop-down
      (updates on selection, not only on Load). Each example defines its own `description` text:
      line break = new line, empty line = new paragraph, lines starting with `- ` = bullet list,
@@ -279,7 +292,15 @@ All essential parameters shall be user-configurable from a **central place** (`d
 - Bit length of data bits (pixels).
 - Font sizes: node headline, and one common size for row names and bit/field/state names.
 - SP line style: width, dash pattern, opacity.
-- Waveform line width and waveform row height (one value each for all three waveforms).
+- Waveform line width `waveLineWidth`, waveform row height `rowHeightWave` and signal height `waveAmplitude`
+  (one value each for all waveforms); top/bottom margin of the signal in its row = `(rowHeightWave − waveAmplitude) / 2`
+  (not limited; an odd difference gives a half-pixel margin).
+- Band row height `rowHeightBand` (Role … Bit phase, Phase error, TC state, TC preselect).
+- Separator lines between the row names (`rowLineNameSeparator`: color, width).
+- Vdiff (§13.2): signal height `waveAmplitudeBus`, edge duration `vdiffEdgeNs`, level labels `vdiffLevelNames` /
+  `fontSize.vdiffLevel`; undetermined level `busUndefinedColor`, `busUndefinedOpacity`.
+- CAN clock (§13.2): color `canClockColor`, rectangle fill opacity `canClockFillOpacity`, threshold
+  `canClockMinPeriodPx`, row name `rowNames.canClock`, tooltip `canClockTooltip`.
 - High ohmic line style on `TX_bus` (`hiZLine`: width, dash pattern; color = `tx_bus`).
 - Marker style: cursor and pinned-marker color/width, readout font size and background, click distance for
   removing a pinned marker.
@@ -306,7 +327,7 @@ Transceiver asymmetries are not included.
 ### 6.8 Share link
 "Copy link with settings" copies `…/sim/index.html#cfg=<JSON>` to the clipboard (button shows "Link copied!").
 The JSON contains all user parameters (per node: clock, `df`, TMS, TDC, transceiver type, `txStartDelay`,
-bit timing, channel, transceiver, frame; bus: `t_cable`) and the pinned markers (times in letter order, `null` = free letter). Zoom level, view visibility and
+bit timing, channel, transceiver, frame; bus: `t_cable`), the probe selection (`probes`) and the pinned markers (times in letter order, `null` = free letter). Zoom level, view visibility and
 `defaultView()` settings are **not** included. On page load the hash is applied before the UI is built; only
 known keys with matching types are taken over (untrusted input), everything else keeps its default.
 
@@ -566,6 +587,32 @@ falling edge per symbol, so the transmitter enters FAST_TX and the receiver ente
 4. **Mode ↔ asymmetry:** SIC-mode asymmetry (`a_sic_*`) applies in SIC; FAST-mode asymmetry (`a_fast_*`)
    applies in FAST_TX / FAST_RX.
 
+### 10.6 Differential bus level (Vdiff, display only)
+The simulation uses the digital wired-AND (§10.5). For display, the bus level at each node is additionally
+derived as a differential level (`sim_vdiff.js`):
+- **Driver state** of a transceiver (bus time, at its own bus pins): high ohmic (FAST_RX), recessive (SIC, `1`),
+  active recessive (SIC, §10.5), dominant (SIC, `0`), `level_0` / `level_1` (FAST_TX, `0` / `1`). It is recorded
+  together with `TX_bus` (same edge times incl. `t_tc_tx` and asymmetry), so `Vdiff` changes exactly with `TX_bus`;
+  a mode change without level change (e.g. dominant → `level_0` when entering FAST_TX) takes effect when the
+  transceiver drives the bus in the new mode.
+- **Bus level at node i** = combination of its own driver state and the far one after `t_cable`:
+
+  | own \ far | passive¹ | dominant | level_0 | level_1 |
+  |---|---|---|---|---|
+  | passive¹ | recessive | dominant | level_0 | level_1 |
+  | dominant | dominant | dominant | dominant | **undetermined** |
+  | level_0 | level_0 | dominant | level_0 | **undetermined** |
+  | level_1 | level_1 | **undetermined** | **undetermined** | level_1 |
+
+  ¹ passive = high ohmic, recessive or active recessive (active recessive + FAST level → FAST level;
+  active recessive + dominant → dominant).
+- **Undetermined** intervals are passed on through the RX path for display (not used by the simulation):
+  `RXD_TC` = bus + `t_tc_rx`, `RX_syn` = `RXD_TC` + `t_cc_tc_rx`, `RX_CC` = through the synchronizer
+  (start / end moved to the clock edge at which a change would appear on `RX_CC`; intervals without such a
+  clock edge disappear). The waveforms themselves keep the wired-AND value.
+- **Edges:** the sloped edges of `Vdiff` (`vdiffEdgeNs`, §13.2) are drawn only; the simulation works with
+  infinitely steep edges (wired-AND, §10.5). `Vdiff` is never evaluated by the simulation.
+
 ---
 
 ## 11. Cable Model
@@ -602,7 +649,14 @@ Rendered as a single SVG containing one block per node, stacked. Shared horizont
 all node blocks, so all nodes scroll together. The node headlines and row names are drawn in a separate,
 fixed label column to the left of the scrolling SVG, so they stay in place while scrolling.
 The names of the waveforms (`TX_CC`, `TX_bus`, `RX_CC`) are badges in the waveform color, matching the probes in the
-Setup; `TX_bus` has the same tooltip as its probe.
+Setup; `TX_bus` has the same tooltip as its probe. The optional CAN clock row (§13.2) has a plain row name.
+
+**Row layout (vertical):**
+- Bands: height `rowHeightBand`, directly adjacent to each other.
+- Waveforms: row height `rowHeightWave`, 8 px gap between two waveform rows; 6 px gap between a band and the first
+  waveform row and between the last waveform row and the next band (same distance above and below the waveforms).
+- **Separator lines** (`rowLineNameSeparator`) are drawn between the row names, **in the label column only**.
+  Next to a band the line lies exactly on the band edge; between two waveform rows it lies in the middle of the gap.
 
 ### 13.1 Per-node hierarchical trace (7 levels)
 1. **Role:** transmitter / receiver / idle (a node before its transmission start or SOF).
@@ -652,17 +706,45 @@ left-aligned for spans wider than 300 px. Labels that do not fit their span are 
   (`rowNames.phaseError`) are configurable (§6.6).
 
 ### 13.2 Waveforms (all digital, top→bottom)
+- **CAN clock** — the node clock (incl. `df`, period `clkPer`), only shown when the check box **"CAN clock"**
+  (button row, after "Phase Error") is checked; default off. Row directly above `TX_CC`, same row height and
+  amplitude as the other waveforms (`rowHeightWave`, `waveAmplitude`).
+  - 50 % duty cycle; the **rising edge** is at `t = k · clkPer` (k = 0, 1, …), i.e. at the clock edges at which
+    the BTL and the RXD synchronizer (§7.0) work.
+  - If one clock period is narrower than `canClockMinPeriodPx` (current zoom), the clock is drawn as a filled
+    rectangle over the amplitude (color `canClockColor`, fill opacity `canClockFillOpacity`) instead of single periods.
+  - The row name (`rowNames.canClock`, "CAN clock") is plain text like the band names (no badge); its tooltip
+    (`canClockTooltip`) shows the clock frequency incl. `df`.
+  - The waveform is always drawn over the whole frame (no restriction to the visible range).
+- Only the probes selected in the Setup (§6, "⚙ Probes") are shown, in this order (TX path → bus → RX path).
+  Colors: TX (`tx_cc`) for `TX_CC` / `TXD_TC`, bus (`tx_bus`) for `TX_bus` / `Vdiff`, RX (`rx_cc`) for
+  `RXD_TC` / `RX_syn` / `RX_CC`. Badges get wider for long names; the name is left aligned in the badge.
 - `TX_CC` — controller output (PWM symbols from ADH to FCP0; NRZ otherwise).
+- `TXD_TC` — TXD at the transceiver input (`TX_CC` + `t_cc_tc_tx`).
 - `TX_bus` — transceiver output on the bus (digital value of what is normally differential). The
   **high-ohmic state** (FAST_RX, §10.5) is drawn as a dashed line in the middle between `0` and `1`
   (`hiZLine`, color of `TX_bus`), connected to the levels before and after by short vertical lines.
+- `Vdiff` — bus level at this node (§10.6), 4 levels equally spaced from top to bottom: dominant, `level_0`,
+  recessive, `level_1`. Small level labels (`vdiffLevelNames`: dom, level_0, rec, level_1; font size
+  `fontSize.vdiffLevel`) right aligned at the right edge of the label column. Edges are drawn as ramps like an analog
+  signal: every edge takes `vdiffEdgeNs` (same duration for all level steps), starting at the edge time; an edge that
+  starts before the previous one is finished starts from the level reached so far. Signal height `waveAmplitudeBus`; row height = `waveAmplitudeBus` + the same top/bottom
+  margin as the other waveforms (`rowHeightWave − waveAmplitude`).
+- `RXD_TC` — RXD at the transceiver output (before `t_cc_tc_rx`).
+- `RX_syn` — RXD at the input of the synchronizer (after `t_cc_tc_rx`).
+- `RX_CC` — what the controller sees (output of the synchronizer).
+- **Undetermined** bus level (§10.6): rectangle over the amplitude (`busUndefinedColor`, `busUndefinedOpacity`) on
+  `Vdiff`, `RXD_TC`, `RX_syn` and `RX_CC`; on `Vdiff` the line is drawn at the recessive level.
 - **Active recessive** phases (§10.5) are shown as a semi-transparent red background (`activeRecessiveColor`,
-  `activeRecessiveOpacity`, height of the waveform) when "SIC active recessive" is checked (default off):
+  `activeRecessiveOpacity`, height of the waveform) when "SIC active recessive" is checked (default off);
+  not on `TX_CC` / `TXD_TC`:
   - `TX_bus`: the node's own phases;
-  - `RX_CC`: the own phases and the far node's phases (after `t_cable`), both shifted by the own
-    `t_tc_rx + t_cc_tc_rx`; the start (a rising edge) additionally gets the RX asymmetry (`a_sic_rx` /
-    `a_fast_rx`), so it is aligned with the rising edge on `RX_CC`; overlapping phases of both nodes appear darker.
-- `RX_CC` — what the controller sees.
+  - `Vdiff`: the own phases and the far node's phases after `t_cable`;
+  - `RXD_TC`: the own phases and the far node's phases (after `t_cable`), both shifted by the own `t_tc_rx`;
+    the start (a rising edge) additionally gets the RX asymmetry (`a_sic_rx` / `a_fast_rx`), so it is aligned with
+    the rising edge on RXD; overlapping phases of both nodes appear darker;
+  - `RX_syn`: as `RXD_TC`, shifted by `t_cc_tc_rx`;
+  - `RX_CC`: as `RX_syn`, through the synchronizer.
 
 Waveforms are drawn without background fill and without a bounding box.
 
@@ -680,6 +762,8 @@ Waveforms are drawn without background fill and without a bounding box.
 - Each node's transceiver **state** (SIC / FAST_TX / FAST_RX) is visualized over time (row "TC state").
 - Below it, row **"TC preselect"** shows the FAST mode preselected by the `tselect` timer (FAST_TX / FAST_RX,
   colors `preFastTx` / `preFastRx`, same as the state colors); it starts with the default preselection FAST_RX.
+- Both rows are only shown when the check box **"Transceiver"** (button row, after "CAN clock") is checked;
+  default on. When unchecked, the node block ends at the bottom of the `RX_CC` row.
 
 ### 13.6 Horizontal scaling / zoom
 - The **full frame** is shown by default (fitted to the visible width on page load); the user can **scroll left/right** (as in the Frame Generator view).

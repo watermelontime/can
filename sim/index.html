@@ -24,13 +24,13 @@
       </h1>
       <div class="header-actions">
         <button type="button" id="copyShareLinkButton" class="styled-select">Copy link with settings</button>
+        <h1><a href="#" id="openHelp" class="help-link" aria-haspopup="dialog" aria-controls="helpModal">Help</a></h1>
       </div>
     </div>
 
     <p class="sim-intro">
       Two-node CAN XL bus simulation. Configure both nodes and the channel, then you get 
       waveforms that show frame transmission including arbitration. The intention of this tool is to study A) the impact of the delay parameters, and B) study corner cases like the maximum arbitration bit rate.
-      This tool is under development.
     </p>
 
     <!-- Validation errors -->
@@ -40,6 +40,10 @@
     <section class="sim-part sim-part-light">
       <div class="sim-part-head sim-setup-title-bar">
         <h2>Setup</h2>
+        <details id="sim-probe-menu" class="sim-probe-menu">
+          <summary class="sim-zoom-info">&#9881; Probes</summary>
+          <div class="sim-probe-list"></div>
+        </details>
         <label class="sim-zoom-info"><input type="checkbox" id="sim-show-probes" checked> show probes</label>
       </div>
       <div id="sim-setup" class="sim-setup"></div>
@@ -76,6 +80,74 @@
     </section>
 
     <script type="module" src="sim_main.js"></script>
+
+    <!-- Help Modal -->
+    <div id="helpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-hidden="true"
+      aria-labelledby="helpTitle">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2 id="helpTitle">Help: How to use the CAN Bus Simulator?</h2>
+          <button type="button" id="closeHelp" class="modal-close" aria-label="Close">Close</button>
+        </div>
+        <div class="modal-body">
+          <p>This tool simulates two CAN XL nodes (CAN controller, SIC XL transceiver) connected by a cable. It shows
+            the signals of a frame transmission including arbitration, data phase and ACK. Use it to study the impact
+            of delays, asymmetries and bit timing, and corner cases such as the maximum arbitration bit rate.</p>
+          <h3>Step by Step</h3>
+          <ol>
+            <li><b>Setup:</b> set the delays of each node (t_cc_tc_tx/rx, t_tc_tx/rx) and the cable delay t_cable.
+              Use "&#9881; Probes" to select the signals that are shown in the Simulation Result.
+              "show probes" only shows or hides the probe symbols in the Setup.</li>
+            <li><b>Configuration View:</b> clock, bit timing, transceiver and frame content of each node.</li>
+            <li><b>Example Configurations:</b> load a predefined scenario.</li>
+            <li><b>Evaluation View:</b> calculated values such as propagation delays and the maximum cable length.</li>
+            <li>Any change re-runs the simulation immediately.</li>
+          </ol>
+          <h3>Simulation Result</h3>
+          <ul>
+            <li>For each node: role, phase, field, bit, bit phase and the selected signals (TX_CC &hellip; RX_CC).
+              Optional: CAN clock, Phase Error, SIC active recessive, transceiver state.</li>
+            <li><b>Navigation:</b> the mouse wheel scrolls; Ctrl + wheel or &minus;/+ zooms; Fit shows the whole frame.</li>
+            <li><b>Markers:</b> click to pin a marker, click it again to remove it. Each marker shows its time and
+              &Delta; to the previous one.</li>
+          </ul>
+          <h3>Limitations of the model</h3>
+          <ul>
+            <li>XL frames (XLFF, 11-bit ID) only. No CRC calculation or check, no error flags: after an error a node
+              stays in the error state.</li>
+            <li><b>Vdiff is display only.</b> The differential bus level (dom, rec, level_0, level_1, undetermined)
+              is only drawn; the simulation does not evaluate it. The bus is calculated digitally as a wired-AND of
+              the two TX_bus signals with immediate edges. The sloped edges of Vdiff are for display only; internally
+              every edge is infinitely steep. An "undetermined" level is only marked in the figure and does not
+              change the received bits.</li>
+          </ul>
+          <h3>Share</h3>
+          <p>"Copy link with settings" copies a link with all parameters, the probe selection and the markers.</p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const openBtn = document.getElementById('openHelp');
+        const modal = document.getElementById('helpModal');
+        const closeBtn = document.getElementById('closeHelp');
+        function openModal(e) {
+          if (e) e.preventDefault();
+          modal.classList.add('open');
+          modal.setAttribute('aria-hidden', 'false');
+        }
+        function closeModal() {
+          modal.classList.remove('open');
+          modal.setAttribute('aria-hidden', 'true');
+        }
+        openBtn.addEventListener('click', openModal);
+        closeBtn.addEventListener('click', closeModal);
+        modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+      })();
+    </script>
+
 
   </main>
 

@@ -137,6 +137,38 @@
   display: none;
 }
 
+/* "Probes" menu (gear right of the Setup title): drop-down with one check box per probe */
+.sim-probe-menu {
+  position: relative;
+}
+
+.sim-probe-menu > summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.sim-probe-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sim-probe-list {
+  position: absolute;
+  z-index: 10;
+  top: 1.6em;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  padding: 0.5em 0.8em;
+  background: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  white-space: nowrap;
+  font-size: 0.9em;
+}
+
 /* probes: tooltip also on the overlay */
 .sim-probe {
   pointer-events: auto;

@@ -13,8 +13,8 @@ import { FIELD_NAMES } from './sim_bsp.js';
 const ML = 96;          // width of the fixed label column (px)
 const CL = 4;           // left padding of the scrolling content (px)
 const PAD = 20;         // right padding (px)
-const ROW_H = 20;       // metadata band row height
 const WAVE_GAP = 8;     // gap between waveforms
+const WAVE_PAD = 6;     // gap between a band and the adjacent waveform row (above and below the waveforms)
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -41,6 +41,61 @@ function waveform(sig, t1, x, yTop, yBot, color, lineWidth) {
   pts.push([x(t1), yFor(level)]);
   const d = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
   return `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="${lineWidth}" />`;
+}
+
+// Node clock: 50 % duty cycle, rising edge at k * per (the clock edges of BTL and synchronizer).
+// Periods narrower than view.canClockMinPeriodPx are drawn as a filled rectangle in the line color
+// (fill opacity colors.canClockFillOpacity).
+function clockWave(per, t1, x, pps, yTop, yBot, color, view) {
+  if (per * pps < view.canClockMinPeriodPx) {
+    return `<rect x="${x(0).toFixed(1)}" y="${yTop}" width="${(x(t1) - x(0)).toFixed(1)}" `
+      + `height="${yBot - yTop}" fill="${color}" fill-opacity="${view.colors.canClockFillOpacity}" />`;
+  }
+  const pts = [];
+  for (let k = 0; k * per < t1; k++) {
+    const a = x(k * per).toFixed(1);
+    const m = x(Math.min((k + 0.5) * per, t1)).toFixed(1);
+    pts.push(`${a},${yBot}`, `${a},${yTop}`, `${m},${yTop}`, `${m},${yBot}`);
+  }
+  pts.push(`${x(t1).toFixed(1)},${yBot}`);
+  return `<polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="${view.waveLineWidth}" />`;
+}
+
+// Vdiff: 4 levels, equally spaced from top to bottom: dominant, level_0, recessive, level_1.
+// Undetermined ('x') is drawn at the recessive level; the caller covers it with a rectangle.
+// Every edge is a ramp of edgeNs starting at the edge time (like an analog signal); a following edge
+// starts from the level reached so far.
+const VDIFF_Y = { dom: 0, l0: 1, rec: 2, l1: 3, x: 2 };
+const vdiffY = (v, yTop, amp) => yTop + VDIFF_Y[v] * amp / 3;
+function vdiffWave(sig, t1, x, yTop, amp, color, lineWidth, edgeNs) {
+  const E = Math.max(0, edgeNs);
+  let tS = -Infinity;  // start of the current ramp
+  let yA = vdiffY('rec', yTop, amp);
+  let yB = yA;         // ramp from yA to yB
+  const yAt = (t) => (E === 0 || t >= tS + E ? yB : yA + (yB - yA) * (t - tS) / E);
+  const pts = [[x(0), yA]];
+  const rampEnd = (t) => { if (tS + E < t && tS + E > 0) pts.push([x(tS + E), yB]); };
+  for (const e of sig) {
+    if (e.t > t1) break;
+    rampEnd(e.t);
+    const y0 = yAt(e.t);
+    pts.push([x(e.t), y0]);
+    tS = e.t;
+    yA = y0;
+    yB = vdiffY(e.v, yTop, amp);
+    if (E === 0) pts.push([x(e.t), yB]);
+  }
+  rampEnd(t1);
+  pts.push([x(t1), yAt(t1)]);
+  const d = pts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' ');
+  return `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="${lineWidth}" />`;
+}
+
+// Small level labels of Vdiff, right aligned at the right edge of the label column.
+function vdiffLevelLabels(yTop, amp, view) {
+  const fsz = view.fontSize.vdiffLevel;
+  return Object.entries(view.vdiffLevelNames).map(([k, name]) => `<text x="${ML - 4}" `
+    + `y="${(vdiffY(k, yTop, amp) + fsz * 0.35).toFixed(1)}" text-anchor="end" font-size="${fsz}" fill="#666">${esc(name)}</text>`).join('');
 }
 
 // A labelled band of boxes along the time axis. align: 'left' | 'center' | 'auto'.
@@ -72,13 +127,13 @@ function rowLabel(text, y, h, fontSize) {
   return `<text x="6" y="${textY(y, h, fontSize)}" font-size="${fontSize}" fill="#444">${esc(text)}</text>`;
 }
 
-// Waveform name as a badge in the waveform color, same look as the probe grips in the setup.
+// Waveform name as a badge in the waveform color, same look as the probe grips in the setup; text left aligned.
 function waveLabel(text, y, h, color, tooltip) {
-  const w = 48;
+  const w = Math.max(48, Math.ceil(String(text).length * 7.2 + 8));  // long names get a wider badge
   const bh = 18;
   return `<g>${tooltip ? `<title>${esc(tooltip)}</title>` : ''}`
     + `<rect x="6" y="${y + (h - bh) / 2}" width="${w}" height="${bh}" rx="4" fill="${color}" />`
-    + `<text x="${6 + w / 2}" y="${textY(y, h, 11.5)}" text-anchor="middle" font-size="11.5" font-weight="bold" `
+    + `<text x="${6 + 4}" y="${textY(y, h, 11.5)}" font-size="11.5" font-weight="bold" `  // left aligned in the badge
     + `fill="#fff">${esc(text)}</text></g>`;
 }
 
@@ -97,6 +152,7 @@ function drawNode(node, result, view, y0) {
   const x = (t) => CL + t * pps;
   const fs = view.fontSize.label;
   const fsHead = view.fontSize.headline;
+  const ROW_H = view.rowHeightBand;
 
   // Merge consecutive bits sharing the same key into labelled spans.
   const mergeBy = (key, labelOf) => {
@@ -168,6 +224,9 @@ function drawNode(node, result, view, y0) {
 
   const names = view.rowNames;
   const traceTop = y;
+  // One entry per labelled row: { top, bottom, band }; used for the separator lines.
+  const rowBox = [];
+  const addBands = (from, to) => { for (let t = from; t < to; t += ROW_H) rowBox.push({ top: t, bottom: t + ROW_H, band: true }); };
   labels += rowLabel(names.role, y, ROW_H, fs);
   svg += band(roleItems, x, y, ROW_H, colors.roleTx, '#222', fs, 'left'); y += ROW_H;
   const phaseY = y;
@@ -221,14 +280,30 @@ function drawNode(node, result, view, y0) {
     y += ROW_H;
   }
 
-  const wavesTop = y + 6;
+  addBands(traceTop, y);
+  const WAVE_H = view.rowHeightWave;
+  const WAVE_M = (WAVE_H - view.waveAmplitude) / 2;  // top/bottom margin of the signal within its row
+  const pr = view.probes;
+  // Waveform rows in signal order: TX path -> bus -> RX path; only the selected probes (Setup, "Probes").
   const rows = [
-    { label: names.txCc, sig: node.txcc, color: colors.tx_cc },
-    { label: names.txBus, sig: node.txbus, color: colors.tx_bus, hiZ: node.txHiZ, actRec: node.txActRec, tooltip: view.txBusTooltip },
-    { label: names.rxCc, sig: node.rxcc, color: colors.rx_cc, actRec: node.rxActRec },
-  ];
-  const WAVE_H = view.waveHeight;
-  const spBottom = wavesTop + rows.length * (WAVE_H + WAVE_GAP) - WAVE_GAP;
+    ...(view.showCanClock ? [{ label: names.canClock, clock: node.clkPer, color: colors.canClockColor,
+      tooltip: `${view.canClockTooltip}: ${(1000 / node.clkPer).toFixed(3)} MHz` }] : []),
+    pr.txCc && { label: names.txCc, sig: node.txcc, color: colors.tx_cc },
+    pr.txdTc && { label: names.txdTc, sig: node.txdTc, color: colors.tx_cc },
+    pr.txBus && { label: names.txBus, sig: node.txbus, color: colors.tx_bus, hiZ: node.txHiZ, actRec: node.txActRec, tooltip: view.txBusTooltip },
+    pr.busVdiff && { label: names.busVdiff, vdiff: node.busVdiff, color: colors.tx_bus, actRec: node.busActRec, undef: node.busUndef },
+    pr.rxdTc && { label: names.rxdTc, sig: node.rxdTc, color: colors.rx_cc, actRec: node.rxdTcActRec, undef: node.rxdTcUndef },
+    pr.rxdSyncIn && { label: names.rxdSyncIn, sig: node.rxd, color: colors.rx_cc, actRec: node.rxdActRec, undef: node.rxdUndef },
+    pr.rxCc && { label: names.rxCc, sig: node.rxcc, color: colors.rx_cc, actRec: node.rxActRec, undef: node.rxUndef },
+  ].filter(Boolean);
+  for (const r of rows) {
+    r.amp = r.vdiff ? view.waveAmplitudeBus : view.waveAmplitude;
+    r.h = r.amp + 2 * WAVE_M;  // same top/bottom margin for all waveforms
+  }
+  const wavesTop = rows.length ? y + WAVE_PAD : y;
+  const spBottom = rows.length
+    ? wavesTop + rows.reduce((sum, r) => sum + r.h + WAVE_GAP, 0) - WAVE_GAP
+    : y;
 
   let spLines = '';
   for (const b of node.bits) {
@@ -239,26 +314,50 @@ function drawNode(node, result, view, y0) {
              + `${view.spLine.dash ? `stroke-dasharray="${view.spLine.dash}" ` : ''}opacity="${view.spLine.opacity}" />`;
   }
 
+  // Background rectangles over the signal amplitude (active recessive, undetermined).
+  const overlay = (segs, yTop, amp, fill, opacity) => {
+    let o = '';
+    for (const a of segs || []) {
+      const x0 = x(a.t0);
+      const w = x(Math.min(a.t1, t1)) - x0;
+      if (w > 0) {
+        o += `<rect x="${x0.toFixed(1)}" y="${yTop}" width="${w.toFixed(1)}" height="${amp}" `
+          + `fill="${fill}" fill-opacity="${opacity}" />`;
+      }
+    }
+    return o;
+  };
+
   // Waveforms.
   let yy = wavesTop;
   let waves = '';
   for (const r of rows) {
-    labels += waveLabel(r.label, yy, WAVE_H, r.color, r.tooltip);
-    for (const a of view.showSicTime ? r.actRec || [] : []) {
-      const x0 = x(a.t0);
-      const w = x(Math.min(a.t1, t1)) - x0;
-      if (w > 0) {
-        waves += `<rect x="${x0.toFixed(1)}" y="${yy + 6}" width="${w.toFixed(1)}" height="${WAVE_H - 12}" `
-          + `fill="${colors.activeRecessiveColor}" fill-opacity="${colors.activeRecessiveOpacity}" />`;
-      }
+    const H = r.h;
+    const yTop = yy + WAVE_M;
+    const yBot = yy + H - WAVE_M;
+    labels += r.clock  // CAN clock: plain row name like the bands, no badge
+      ? `<g><title>${esc(r.tooltip)}</title>${rowLabel(r.label, yy, H, fs)}</g>`
+      : waveLabel(r.label, yy, H, r.color, r.tooltip);
+    rowBox.push({ top: yy, bottom: yy + H, band: false });
+    if (view.showSicTime) waves += overlay(r.actRec, yTop, r.amp, colors.activeRecessiveColor, colors.activeRecessiveOpacity);
+    if (r.clock) {
+      waves += clockWave(r.clock, t1, x, pps, yTop, yBot, r.color, view);
+      yy += H + WAVE_GAP;
+      continue;
     }
-    waves += waveform(r.sig, t1, x, yy + 6, yy + WAVE_H - 6, r.color, view.waveLineWidth);
+    if (r.vdiff) {
+      waves += vdiffWave(r.vdiff, t1, x, yTop, r.amp, r.color, view.waveLineWidth, view.vdiffEdgeNs);
+      labels += vdiffLevelLabels(yTop, r.amp, view);
+    } else {
+      waves += waveform(r.sig, t1, x, yTop, yBot, r.color, view.waveLineWidth);
+    }
+    waves += overlay(r.undef, yTop, r.amp, colors.busUndefinedColor, colors.busUndefinedOpacity);
     for (const z of r.hiZ || []) {
       // Cover the (recessive) level and draw the high ohmic state in the middle.
       const x0 = x(z.t0).toFixed(1);
       const x1 = x(Math.min(z.t1, t1)).toFixed(1);
-      const yMid = yy + WAVE_H / 2;
-      waves += `<rect x="${x0}" y="${yy}" width="${(x1 - x0).toFixed(1)}" height="${WAVE_H}" fill="#ffffff" />`
+      const yMid = yy + H / 2;
+      waves += `<rect x="${x0}" y="${yy}" width="${(x1 - x0).toFixed(1)}" height="${H}" fill="#ffffff" />`
         + `<line x1="${x0}" y1="${yMid}" x2="${x1}" y2="${yMid}" stroke="${r.color}" `
         + `stroke-width="${view.hiZLine.width}" stroke-dasharray="${view.hiZLine.dash}" />`;
       // Vertical connectors to the driven level before and after.
@@ -268,31 +367,51 @@ function drawNode(node, result, view, y0) {
           if (inclusive ? e.t > t : e.t >= t) break;
           v = e.v;
         }
-        return v === RECESSIVE ? yy + 6 : yy + WAVE_H - 6;
+        return v === RECESSIVE ? yTop : yBot;
       };
       const conn = (px, yA) => `<line x1="${px}" y1="${yA}" x2="${px}" y2="${yMid}" stroke="${r.color}" `
         + `stroke-width="${view.waveLineWidth}" />`;
       waves += conn(x0, levelY(z.t0, false));
       if (z.t1 < t1) waves += conn(x1, levelY(z.t1, true));
     }
-    yy += WAVE_H + WAVE_GAP;
+    yy += H + WAVE_GAP;
+  }
+  if (rows.length) yy += WAVE_PAD - WAVE_GAP;  // same distance below the last waveform as above the first
+  const tcTop = yy;
+
+  // Transceiver bands (TC state, TC preselect); omitted unless "Transceiver" is checked (view.showTransceiver).
+  let stateBand = '';
+  let preBand = '';
+  if (view.showTransceiver) {
+    // Transceiver state band (coloured per mode).
+    labels += rowLabel(names.tcState, yy, ROW_H, fs);
+    const stateItems = node.txState.map((s) => ({
+      t0: s.t0, t1: s.t1, label: s.state, fill: stateColor(s.state, colors),
+    }));
+    stateBand = band(stateItems, x, yy, ROW_H, colors.stateSIC, '#222', fs);
+    yy += ROW_H;
+
+    labels += rowLabel(names.tcPreselect, yy, ROW_H, fs);
+    const preItems = node.txPre.map((s) => ({
+      t0: s.t0, t1: s.t1, label: s.state,
+      fill: s.state === STATE_FAST_TX ? colors.preFastTx : colors.preFastRx,
+    }));
+    preBand = band(preItems, x, yy, ROW_H, colors.preFastRx, '#222', fs);
+    yy += ROW_H;
+    addBands(tcTop, yy);
+  } else if (rows.length) {
+    yy -= WAVE_PAD;  // block ends at the bottom of the last waveform row
   }
 
-  // Transceiver state band (coloured per mode).
-  labels += rowLabel(names.tcState, yy, ROW_H, fs);
-  const stateItems = node.txState.map((s) => ({
-    t0: s.t0, t1: s.t1, label: s.state, fill: stateColor(s.state, colors),
-  }));
-  const stateBand = band(stateItems, x, yy, ROW_H, colors.stateSIC, '#222', fs);
-  yy += ROW_H;
-
-  labels += rowLabel(names.tcPreselect, yy, ROW_H, fs);
-  const preItems = node.txPre.map((s) => ({
-    t0: s.t0, t1: s.t1, label: s.state,
-    fill: s.state === STATE_FAST_TX ? colors.preFastTx : colors.preFastRx,
-  }));
-  const preBand = band(preItems, x, yy, ROW_H, colors.preFastRx, '#222', fs);
-  yy += ROW_H;
+  // Separator lines in the label column. Next to a band the line lies on the band edge,
+  // between two waveforms in the middle of the gap.
+  for (let i = 0; i + 1 < rowBox.length; i++) {
+    const a = rowBox[i];
+    const b = rowBox[i + 1];
+    const ys = a.band ? a.bottom : (b.band ? b.top : (a.bottom + b.top) / 2);
+    labels += `<line x1="4" y1="${ys}" x2="${ML - 4}" y2="${ys}" stroke="${view.rowLineNameSeparator.color}" `
+            + `stroke-width="${view.rowLineNameSeparator.width}" />`;
+  }
 
   // Error marker; text sits on the phase row (spec §13.4).
   let errMark = '';
@@ -332,7 +451,7 @@ export function renderResult(result, cfg) {
     const n = drawNode(node, result, view, y);
     content += n.content;
     labels += n.labels;
-    if (n.peY !== null) peYs.push(n.peY + ROW_H);
+    if (n.peY !== null) peYs.push(n.peY + view.rowHeightBand);
     y += n.height;
   });
   // data-pe-y: bottom of each node's phase error band (px); the marker readout is placed just below.

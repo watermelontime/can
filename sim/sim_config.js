@@ -39,6 +39,8 @@ export function applyPreset(node, key) {
 // - txStartDelay (per node): "delay TX start by [field] ns"
 // - showSicTime: check box "SIC active recessive" (default false)
 // - showPhaseError: check box "Phase Error" (default false)
+// - showTransceiver: check box "Transceiver", bands TC state / TC preselect (default true)
+// - probes: selected probes ("Probes" menu in the Setup), see defaultProbes(); omitted keys keep their default
 // - markers: times in ns of the pinned markers, any number, named A, B, C ... in list order (default: none)
 // - description: text shown in the "Description" box when the example is selected in the drop-down.
 //     line break = new line, empty line = new paragraph,
@@ -66,6 +68,8 @@ export const EXAMPLE_CONFIGS = [
     bus: { t_cable: 19.4 },
     showSicTime: true,
     showPhaseError: true,
+    showTransceiver: true,
+    probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
     nodes: [
       { // ---- Node 1 ----
         df: 0,
@@ -105,6 +109,8 @@ export const EXAMPLE_CONFIGS = [
     bus: { t_cable: 28.75 },
     showSicTime: true,
     showPhaseError: true,
+    showTransceiver: true,
+    probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
     nodes: [
       { // ---- Node 1 ----
         df: 0,
@@ -146,6 +152,8 @@ export const EXAMPLE_CONFIGS = [
     bus: { t_cable: 243.8 },
     showSicTime: true,
     showPhaseError: true,
+    showTransceiver: true,
+    probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
     markers: [667.9, 924.8, 1181.3, 1187.5, 8538],    // e.g. [2000, 4000]
     nodes: [
       { // ---- Node 1 ----
@@ -195,6 +203,8 @@ export const EXAMPLE_CONFIGS = [
       Hint: For failing several Nodes must loose arbitration at the same time, means N x active recessive is needed to fight a dominant bit.
     `,
     showSicTime: true,
+    showTransceiver: true,
+    probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
     markers: [5788],               // e.g. [2000, 4000]
     bus: { t_cable: 150 },
     nodes: [
@@ -225,6 +235,8 @@ export const EXAMPLE_CONFIGS = [
     bus: { t_cable: 22.4 },
     showSicTime: false,
     showPhaseError: true,
+    showTransceiver: true,
+    probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
     nodes: [
       { // ---- Node 1 ----
         clkMHz: 160,
@@ -267,6 +279,8 @@ export const EXAMPLE_CONFIGS = [
 //    `,
 //    showSicTime: false,
 //    showPhaseError: false,
+//    showTransceiver: true,
+//    probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
 //    markers: [],               // e.g. [2000, 4000]
 //    bus: { t_cable: 20 },
 //    nodes: [
@@ -414,10 +428,26 @@ function defaultView() {
       width: 1.5,            // px
       dash: '6,4',           // SVG stroke-dasharray
     },
-    waveHeight: 42,          // px, row height of each waveform (incl. 6 px top/bottom margin)
+    rowHeightWave: 42,       // px, row height of each waveform
+    waveAmplitudeBus: 54,    // px, signal height of Vdiff (4 levels); row height = waveAmplitudeBus + rowHeightWave - waveAmplitude
+    vdiffEdgeNs: 5,          // ns, duration of every Vdiff edge (starts at the edge time; same for all level steps)
+    vdiffLevelNames: {       // small level labels of Vdiff (right aligned)
+      dom: 'dom',
+      l0: 'level_0',
+      rec: 'rec',
+      l1: 'level_1' },
+    waveAmplitude: 30,       // px, signal height (low to high); top/bottom margin = (rowHeightWave - waveAmplitude) / 2
+                             //     (Hint: in case of odd difference => half-pixel margin, lines slightly blurred)
+    canClockMinPeriodPx: 8,  // px, CAN clock periods narrower than this are drawn as a filled rectangle
+    rowHeightBand: 20,       // px, height of each band (Role ... Bit phase, Phase error, TC state, TC preselect)
+    rowLineNameSeparator: {  // separator lines between the row names in the label column
+      color: '#d0d0d0',
+      width: 1,              // px
+    },
     fontSize: {
       headline: 16,          // node headline, e.g. "Node 1 — transmitter"
       label: 14,             // row names and bit/field/state names
+      vdiffLevel: 9,         // level labels of Vdiff
     },
     spLine: {
       width: 1.5,            // px
@@ -434,23 +464,30 @@ function defaultView() {
       snapPx:      5,         // click within this distance of a pin removes it
     },
     rowNames: {
-      role:     'Role',
-      phase:    'Phase',
-      field:    'Field',
-      subField: 'SubField',
-      bit:      'Bit',
-      bitPhase: 'Bit phase',
+      role:       'Role',
+      phase:      'Phase',
+      field:      'Field',
+      subField:   'SubField',
+      bit:        'Bit',
+      bitPhase:   'Bit phase',
       phaseError: 'Phase error',
-      txCc:     'TX_CC',
-      txBus:    'TX_bus',
-      rxCc:     'RX_CC',
-      tcState:  'TC state',
-      tcPreselect: 'TC preselect',
+      canClock:   'CAN clock',
+      txCc:       'TX_CC',
+      txdTc:      'TXD_TC',
+      txBus:      'TX_bus',
+      busVdiff:   'Vdiff',
+      rxdTc:      'RXD_TC',
+      rxdSyncIn:  'RX_syn',
+      rxCc:       'RX_CC',
+      tcState:    'TC state',
+      tcPreselect:'TC preselect',
     },
     // Tooltip of the "sync" flip-flop in the setup.
     syncTooltip: 'Synchronization to CAN Clock via 2 flip-flops.',
     // Tooltip of TX_bus (probe in the setup and waveform label).
     txBusTooltip: 'Level driven by this node (not the resulting bus level)',
+    // Tooltip of the CAN clock waveform label.
+    canClockTooltip: 'Clock of this node (incl. df); rising edge = clock edge of BTL and synchronizer',
     colors: {
       roleTx:    '#9eacfc', // Node state: Transmitter (old color: #dfe8f3)
       roleRx:    '#fce3bb', // Node state: Receiver
@@ -472,6 +509,8 @@ function defaultView() {
       bit:       '#f5f5f5',  // fallback for bits outside the known fields
       bitStuff:  '#eeeeee',
       bitError:  '#ffcccc',
+      canClockColor: '#757575', // CAN clock waveform
+      canClockFillOpacity: 0.3, // CAN clock drawn as rectangle (period < canClockMinPeriodPx)
       tx_cc:  '#1565c0',
       tx_bus: '#2e7d32',
       rx_cc:  '#c62828',
@@ -493,6 +532,8 @@ function defaultView() {
       stateFastRx: '#fce3bb',
       activeRecessiveColor: '#ff6666', // background of TX_bus / RX_CC during active recessive
       activeRecessiveOpacity: 0.25,    // overlapping phases (both nodes) look darker
+      busUndefinedColor: '#ff9800',    // Vdiff undetermined (dom + level_1, level_0 + level_1), also on RXD_TC / RX_syn / RX_CC
+      busUndefinedOpacity: 0.5,
       preFastTx:   '#a5d6a7', // TC preselect band, same as stateFastTx
       preFastRx:   '#fce3bb', // TC preselect band, same as stateFastRx
       // misc
@@ -504,10 +545,18 @@ function defaultView() {
   };
 }
 
+// Probes selected in the Setup ("Probes" menu); a selected probe is shown in the Setup and in the Simulation Result.
+// Order = order of the waveforms (TX path -> bus -> RX path). Keys = rowNames keys.
+export const PROBE_KEYS = ['txCc', 'txdTc', 'txBus', 'busVdiff', 'rxdTc', 'rxdSyncIn', 'rxCc'];
+export function defaultProbes() {
+  return { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true };
+}
+
 export function defaultConfig() {
   return {
     nodes: [defaultNode(0), defaultNode(1)],
     bus: defaultBus(),
+    probes: defaultProbes(),
     view: defaultView(),
   };
 }

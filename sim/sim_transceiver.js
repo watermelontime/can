@@ -21,6 +21,13 @@ export const STATE_SIC = 'SIC';
 export const STATE_FAST_TX = 'FAST_TX';
 export const STATE_FAST_RX = 'FAST_RX';
 
+// Like pushEdge (sim_channel.js) for the driver state list (initial 'rec').
+function pushDrive(sig, t, v) {
+  while (sig.length && sig[sig.length - 1].t >= t - 1e-9) sig.pop();
+  const prev = sig.length ? sig[sig.length - 1].v : 'rec';
+  if (prev !== v) sig.push({ t, v });
+}
+
 export class Transceiver {
   constructor(trx) {
     this.trx = trx;
@@ -43,6 +50,7 @@ export class Transceiver {
     this.actRec = [];        // SIC active recessive phases, on bus time
     this.actRecStart = null;
     this.txbus = [];
+    this.txdrv = [];         // driver state on bus time, same edges as txbus (+ mode changes): rec / dom / l0 / l1
   }
 
   feed(t, v) {
@@ -149,6 +157,9 @@ export class Transceiver {
     let tb = t + this.trx.t_tc_tx;
     if (v === RECESSIVE && !noAsym) tb += this.state === STATE_SIC ? this.trx.a_sic_tx : this.trx.a_fast_tx;
     pushEdge(this.txbus, tb, v);
+    // Driver state for Vdiff (display only): FAST_TX drives level_0 / level_1, otherwise dominant / recessive.
+    const fast = this.state === STATE_FAST_TX;
+    pushDrive(this.txdrv, tb, v === RECESSIVE ? (fast ? 'l1' : 'rec') : (fast ? 'l0' : 'dom'));
     if (this.state !== STATE_SIC) return;
     this.closeActRec(tb);
     if (v === RECESSIVE && this.trx.t_pas_rec_start > 0) this.actRecStart = tb;

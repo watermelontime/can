@@ -13,6 +13,7 @@ import { Btl } from './sim_btl.js';
 import { PwmEncoder } from './sim_pwm.js';
 import { RxdSync } from './sim_rxd_sync.js';
 import { Transceiver, STATE_SIC } from './sim_transceiver.js';
+import { busVdiff } from './sim_vdiff.js';
 import {
   levelAt, dominantIn, pushEdge, delaySignal, wiredAnd,
 } from './sim_channel.js';
@@ -291,8 +292,8 @@ export function runSimulation(cfg) {
     for (; m.nextT <= busTotalT; m.k++) m.rxdSync.clock(m.nextT, rxdFns[m.idx]);
   }
 
-  // RXD edges for drawing (same transformation as rxdAt).
-  const buildRxd = (i) => {
+  // RXD edges at the transceiver output (RXD_TC, before t_cc_tc_rx) for drawing (same transformation as rxdAt).
+  const buildRxdTc = (i) => {
     const me = nodes[i].trx;
     const trx = me.trx;
     const seen = wiredAnd(me.txbus, delaySignal(nodes[1 - i].trx.txbus, c));
@@ -300,29 +301,42 @@ export function runSimulation(cfg) {
     for (const e of seen) {
       let tr = e.t + trx.t_tc_rx;
       if (e.v === RECESSIVE) tr += me.stateAt(tr) === STATE_SIC ? trx.a_sic_rx : trx.a_fast_rx;
-      pushEdge(out, tr + nodes[i].ch.t_cc_tc_rx, e.v);
+      pushEdge(out, tr, e.v);
     }
     return out;
   };
 
   const actRec = nodes.map((m) => m.trx.actRecSegments(busTotalT));
+  // Driver states for Vdiff (display only, sim_vdiff.js).
+  const drv = nodes.map((m, i) => ({ trx: m.trx, hiZ: m.trx.hiZSegments(busTotalT), actRec: actRec[i] }));
 
   const nodesOut = nodes.map((m, i) => {
     const roleSegs = m.roles
       .map((r, j) => ({ t0: r.t, t1: m.roles[j + 1]?.t ?? busTotalT, role: r.role }))
       .filter((s) => s.t1 > s.t0);
     const { rxcc } = m.rxdSync;
-    // "Active recessive" phases on RXD: own phases plus the far node's phases after t_cable, through the own
-    // RX path. The start is a rising edge, so it gets the RX asymmetry like the RXD edge (buildRxd); the end does not.
+    // "Active recessive" phases on RXD_TC: own phases plus the far node's phases after t_cable, through the own
+    // transceiver. The start is a rising edge, so it gets the RX asymmetry like the RXD edge (buildRxdTc); the end does not.
     const rxdPhases = (segs, extra) => segs.map(({ t0, t1 }) => {
       let s = t0 + extra + m.trx.trx.t_tc_rx;
       s += m.trx.stateAt(s) === STATE_SIC ? m.trx.trx.a_sic_rx : m.trx.trx.a_fast_rx;
-      const e = t1 + extra + m.trx.trx.t_tc_rx;
-      return { t0: s + m.ch.t_cc_tc_rx, t1: e + m.ch.t_cc_tc_rx };
+      return { t0: s, t1: t1 + extra + m.trx.trx.t_tc_rx };
     }).filter((r) => r.t1 > r.t0);
-    const rxdActRec = [...rxdPhases(actRec[i], 0), ...rxdPhases(actRec[1 - i], c)];
+    const shift = (segs, d) => segs.map(({ t0, t1 }) => ({ t0: t0 + d, t1: t1 + d }));
+    const viaSync = (segs) => segs
+      .map(({ t0, t1 }) => ({ t0: m.rxdSync.outTime(t0), t1: m.rxdSync.outTime(t1) }))
+      .filter((r) => r.t1 > r.t0);
+    const busActRec = [...actRec[i], ...shift(actRec[1 - i], c)];
+    const rxdTcActRec = [...rxdPhases(actRec[i], 0), ...rxdPhases(actRec[1 - i], c)];
+    const rxdActRec = shift(rxdTcActRec, m.ch.t_cc_tc_rx);
+    // Vdiff and its undetermined intervals, passed on through the RX path (display only).
+    const vdiff = busVdiff(drv, i, c, busTotalT);
+    const rxdTcUndef = shift(vdiff.undef, m.trx.trx.t_tc_rx);
+    const rxdUndef = shift(rxdTcUndef, m.ch.t_cc_tc_rx);
+    const rxdTc = buildRxdTc(i);
     return {
       label: m.node.label,
+      clkPer: m.btl.clkPer,  // ns, node clock period incl. df; clock edges at k * clkPer
       role: m.bsp.role,
       roleSegs,
       bits: m.bits.map((r) => ({
@@ -332,17 +346,24 @@ export function runSimulation(cfg) {
       })),
       pe: phaseErrors(m, rxcc),
       txcc: m.txcc,
+      txdTc: delaySignal(m.txcc, m.ch.t_cc_tc_tx),  // TXD at the transceiver input
       txbus: m.trx.txbus,
-      rxd: buildRxd(i),  // before the synchronizer (not drawn yet)
-      rxcc,              // after the synchronizer
+      busVdiff: vdiff.sig,     // bus level at this node: dom / l0 / rec / l1 / x (display only)
+      busActRec,
+      busUndef: vdiff.undef,
+      rxdTc,                   // RXD at the transceiver output
+      rxdTcActRec,
+      rxdTcUndef,
+      rxd: delaySignal(rxdTc, m.ch.t_cc_tc_rx),  // RXD at the synchronizer input (RX_syn)
+      rxdUndef,
+      rxcc,                    // after the synchronizer
+      rxUndef: viaSync(rxdUndef),
       txState: m.trx.segments(busTotalT),
       txPre: m.trx.preSegments(busTotalT),
       txHiZ: m.trx.hiZSegments(busTotalT),
       txActRec: actRec[i],
       rxdActRec,
-      rxActRec: rxdActRec
-        .map(({ t0, t1 }) => ({ t0: m.rxdSync.outTime(t0), t1: m.rxdSync.outTime(t1) }))
-        .filter((r) => r.t1 > r.t0),
+      rxActRec: viaSync(rxdActRec),
       errorAt: m.errorAt,
     };
   });
