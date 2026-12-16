@@ -8,7 +8,7 @@ import { exportSVG, exportPNG, exportCSV, exportVHDL } from './frame_export.js';
 import { EXAMPLE_CONFIGS } from './frame_definitions.js';
 
 // Application version shown next to the page title
-const APP_VERSION = 'V1.2.0';
+const APP_VERSION = 'V1.2.1';
 
 var myFrame = null;
 
@@ -460,7 +460,6 @@ function _redraw() {
   };
 
   drawFrame(myFrame, document.getElementById("svgContainer"), opts);
-  _updateInfoDisplay(myFrame);
   _updateVHDLButtonVisibility();
 }
 
@@ -549,7 +548,7 @@ function _updateInfoDisplay(frame) {
   var dynStuff = frame.computed.stuffBitCountDyn;
   var dynRegion = frame.computed.dynStuffRegionBits;
   var dynRatio = dynRegion > 0 ? (100 * dynStuff / dynRegion).toFixed(2) + " %" : "n/a";
-  rows.push(["Ratio", dynStuff + " / " + dynRegion + " = " + dynRatio + " (dynamic stuff bits / non-stuff bits)"]);
+  rows.push(["Dynamic stuff ratio", dynStuff + " / " + dynRegion + " = " + dynRatio + " (= dynamic stuff bits / non-stuff bits in dynamic stuffing range)"]);
 
   if (frame._isCC()) {
     rows.push(["CRC-15", "0x" + frame.computed.crcValue.toString(16).toUpperCase()]);
