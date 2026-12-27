@@ -8,12 +8,13 @@
 // =============================================================================
 
 import { DOMINANT, RECESSIVE, derivePwm, bitLenNs } from './sim_bittiming.js';
-import { buildBitSequence, Bsp } from './sim_bsp.js';
+import { buildBitSequence, Bsp, IDLE_BIT } from './sim_bsp.js';
 import { Btl } from './sim_btl.js';
 import { PwmEncoder } from './sim_pwm.js';
 import { RxdSync } from './sim_rxd_sync.js';
 import { Transceiver, STATE_SIC } from './sim_transceiver.js';
 import { busVdiff } from './sim_vdiff.js';
+import { tcWupDetection } from './sim_tc_wup.js';
 import {
   levelAt, dominantIn, pushEdge, delaySignal, wiredAnd,
 } from './sim_channel.js';
@@ -23,10 +24,13 @@ class SimNode {
     this.node = node;
     this.idx = idx;
     this.ch = node.channel;
-    // Node is idle until txStartT; an earlier bus edge is taken as SOF (hard sync).
+    // Node is idle until txStartT, then sends one Idle bit (recessive) before its SOF. At the SP of
+    // the Idle bit it decides: recessive => transmitter, dominant => receiver. A recessive->dominant
+    // edge before that SP is a hard sync: before txStartT the Idle bit starts at the edge, during the
+    // Idle bit its PhaseSeg1 is lengthened by the full phase error.
     this.txStartT = node.txStartDelay || 0;
-    this.idle = true;
-    this.pending = false;  // synced to a foreign SOF, own transmission not started yet
+    this.idle = true;      // before the Idle bit
+    this.inIdleBit = false;
     this.roles = [{ t: 0, role: 'idle' }];
     this.btl = new Btl(node);
     this.rxdSync = new RxdSync(this.btl.clkPer);
@@ -54,7 +58,7 @@ class SimNode {
   }
 
   // Idle: evaluate RX_CC at the end of every (arb) tq; a recessive->dominant
-  // edge is a hard sync, the edge tq becomes the SyncSeg of the SOF.
+  // edge is a hard sync, the edge tq becomes the SyncSeg of the Idle bit.
   idleTick(t, level) {
     const brp = this.node.bt.arb.brp;
     if (this.k === 0 || this.k % brp !== 0) return;
@@ -62,21 +66,23 @@ class SimNode {
     this.btl.prevRx = level;
     if (!edge) return;
     this.idle = false;
-    this.pending = true;
-    this.beginBit(t - brp * this.btl.clkPer, 1);
-    this.rec.value = RECESSIVE;
+    this.beginIdleBit(t - brp * this.btl.clkPer, 1);
     this.btl.synced = true;
   }
 
-  beginBit(t, startPos = 0) {
-    const b = this.bsp.bit;
+  beginIdleBit(t, startPos = 0) {
+    this.inIdleBit = true;
+    this.beginBit(t, startPos, IDLE_BIT, RECESSIVE);
+  }
+
+  beginBit(t, startPos = 0, b = this.bsp.bit, value = this.bsp.drive()) {
     this.btl.begin(b.phase, startPos);
     this.rec = {
-      name: b.name, field: b.field, subfield: b.subfield, phase: b.phase, stuff: b.stuff, value: this.bsp.drive(),
+      name: b.name, field: b.field, subfield: b.subfield, phase: b.phase, stuff: b.stuff, value,
       t0: t, t1: null, spTime: null, sampled: null, error: false,
       prop: this.btl.cfg.prop, ps1: this.btl.ps1, tqNs: this.btl.tqNs,
       nomPs1: this.btl.cfg.ps1, nomPs2: this.btl.cfg.ps2,
-      noSync: this.bsp.isTx && b.phase === 'data', // a transmitter does not synchronize in the data phase
+      noSync: !this.inIdleBit && this.bsp.isTx && b.phase === 'data', // a transmitter does not synchronize in the data phase
     };
     this.bits.push(this.rec);
     if (b.name === 'ADH' && this.pwm) this.pwm.start(this.bsp.isTx);
@@ -91,6 +97,13 @@ class SimNode {
   // bit already elapsed.
   endBit(t, startPos = 0) {
     this.closeRec(t);
+    if (this.inIdleBit) {
+      // transmitter: its own SOF follows; receiver: the Idle bit was the other node's SOF
+      this.inIdleBit = false;
+      if (!this.bsp.isTx) this.bsp.next();
+      this.beginBit(t, startPos);
+      return;
+    }
     if (this.rec.name === 'FCP0' && this.pwm) this.pwm.stop();
     this.bsp.next();
     if (this.bsp.done) this.finish();
@@ -116,13 +129,13 @@ class SimNode {
   }
 
   samplePoint(t, rx) {
-    if (this.pending) {
-      this.pending = false;
-      this.bsp.becomeReceiver();
-      this.setRole(t, 'receiver');
-    }
     this.rec.spTime = t;
     this.rec.sampled = rx;
+    if (this.inIdleBit) {
+      if (rx === DOMINANT) this.bsp.becomeReceiver();
+      this.setRole(t, this.bsp.role);
+      return;
+    }
     const res = this.bsp.sample(rx);
     this.rec.name = this.bsp.bit.name;
     if (res.lost) {
@@ -141,7 +154,7 @@ class SimNode {
   tick(t, rxdAt) {
     const rx = this.rxdSync.clock(t, rxdAt); // RX_CC level seen by the CAN controller
     if (this.idle) {
-      // An edge seen in the elapsed tq has priority over a transmission start at this tick.
+      // An edge seen in the elapsed tq has priority over the start of the Idle bit at this tick.
       this.idleTick(t, rx);
       if (this.idle) {
         if (t < this.txStartT) {
@@ -149,24 +162,17 @@ class SimNode {
           return;
         }
         this.idle = false;
-        this.setRole(t, 'transmitter');
-        this.beginBit(t);
-      } else if (t >= this.txStartT) {
-        this.pending = false;
-        this.setRole(t, 'transmitter');
-        this.rec.value = this.bsp.drive();
+        this.beginIdleBit(t);
       }
     } else {
-      if (this.pending && t >= this.txStartT) {
-        this.pending = false;
-        this.setRole(t, 'transmitter');
-        this.rec.value = this.bsp.drive();
-      }
       const ctx = {
         isTx: this.bsp.isTx,
         phase: this.bsp.bit.phase,
-        drivingDominant: !this.pending && this.bsp.drive() === DOMINANT,
-        hardSyncMode: (btl) => this.bsp.hardSyncMode(btl.edgeAfterSp),
+        drivingDominant: !this.inIdleBit && this.bsp.drive() === DOMINANT,
+        // Idle bit: an edge before its SP lengthens it (PhaseSeg1), an edge after its SP starts the SOF.
+        hardSyncMode: (btl) => (this.inIdleBit
+          ? (btl.edgeAfterSp ? 'next' : 'lengthen')
+          : this.bsp.hardSyncMode(btl.edgeAfterSp)),
         // Called before the synchronization changes the bit: t = end of the edge tq.
         onSyncEdge: (e) => {
           const tq = this.btl.tqNs;
@@ -181,7 +187,7 @@ class SimNode {
       else if (ev?.sp) this.samplePoint(t, ev.rx);
       else if (ev?.end) this.endBit(t - ev.carry * this.btl.tqNs, ev.carry);
     }
-    const nrz = this.pending ? RECESSIVE : this.bsp.drive();
+    const nrz = this.inIdleBit ? RECESSIVE : this.bsp.drive();
     const pwmLevel = this.pwm ? this.pwm.tick(nrz) : null;
     const level = this.done ? RECESSIVE : (pwmLevel ?? nrz);
     if (level !== this.txLevel) {
@@ -252,7 +258,8 @@ export function runSimulation(cfg) {
   const nominal = seqs[0].reduce(
     (s, b) => s + bitLenNs(n0.clkMHz, n0.bt[b.phase].brp, n0.df, n0.bt[b.phase]), 0,
   );
-  const maxT = 2 * nominal + 10000 + Math.max(...nodes.map((m) => m.txStartT));
+  const idleBitT = Math.max(...cfg.nodes.map((n) => bitLenNs(n.clkMHz, n.bt.arb.brp, n.df, n.bt.arb)));
+  const maxT = 2 * nominal + 10000 + idleBitT + Math.max(...nodes.map((m) => m.txStartT));
 
   // RXD level of node i at time t (input of the synchronizer): own TX_bus directly, far TX_bus after
   // t_cable, then t_tc_rx with rising-edge asymmetry, then t_cc_tc_rx.
@@ -360,6 +367,8 @@ export function runSimulation(cfg) {
       rxUndef: viaSync(rxdUndef),
       txState: m.trx.segments(busTotalT),
       txPre: m.trx.preSegments(busTotalT),
+      // WUP detection on the digital bus level at this node (display only, sim_tc_wup.js)
+      tcWup: tcWupDetection(wiredAnd(m.trx.txbus, delaySignal(nodes[1 - i].trx.txbus, c)), busTotalT, m.trx.trx),
       txHiZ: m.trx.hiZSegments(busTotalT),
       txActRec: actRec[i],
       rxdActRec,

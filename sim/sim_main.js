@@ -16,7 +16,7 @@ import * as drawBt from '../draw_bits_svg.js';
 import { RXD_SYNC_STAGES, rxdSyncDelayNs } from './sim_rxd_sync.js';
 import { chipSvg, so8Svg } from './sim_chip.js';
 
-const APP_VERSION = 'V0.5.0';
+const APP_VERSION = 'V0.6.0';
 const cfg = defaultConfig();
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -151,9 +151,10 @@ const SCH = {
 
 // Oscilloscope probe marking a measurement point of the waveforms: tip at (x, y), body to the
 // right (dir = 1) or left (dir = -1), signal name on the grip, cable running outwards, up or down.
-// key = probe key (PROBE_KEYS); probes not selected are hidden (showSelectedProbes).
+// key = probe key (PROBE_KEYS); probes not selected are hidden (showSelectedProbes); tooltip: view.probeTooltips[key].
 // The grip gets longer for long names (default length for names up to 6 characters).
-function probeSvg(key, x, y, dir, name, color, { cableUp = false, tooltip = '' } = {}) {
+function probeSvg(key, x, y, dir, name, color, { cableUp = false } = {}) {
+  const tooltip = cfg.view.probeTooltips[key];
   const dark = '#444';
   const edge = 'stroke="#fff" stroke-width="1.2"'; // white outline: visible on the black MCU
   const d = Math.max(0, Math.ceil(String(name).length * 7.2 + 6 - 44)); // extra grip length
@@ -242,9 +243,12 @@ function htmlBox(cls, html) {
   return d;
 }
 
+// All texts in the setup (labels, units) share one style.
+const lbl = (t) => el('span', { class: 'sim-setup-label', text: t });
+
 // Label above the field, both left aligned; optional unit after the field.
 const setupParam = (label, input, unit = '') => el('label', { class: 'sim-setup-param' }, [
-  el('span', { class: 'sim-setup-label', text: label }), el('span', {}, [input, unit]),
+  lbl(label), el('span', {}, [input, unit && lbl(unit)]),
 ]);
 
 function buildSetupNode(node) {
@@ -253,9 +257,9 @@ function buildSetupNode(node) {
   const tc = () => node.transceiver;
   const head = el('div', { class: 'sim-setup-head' }, [el('span', { class: 'sim-setup-title', text: node.label })]);
   head.append(el('label', { class: 'sim-setup-delay' }, [
-    'delay TX start by ',
+    lbl('delay TX start by '),
     numInput(() => node.txStartDelay, (v) => { node.txStartDelay = v; }, { min: 0, step: 1 }),
-    ' ns',
+    lbl(' ns'),
   ]));
   // one child per row of the schematic (see SCH)
   const left = el('div', { class: 'sim-setup-side' }, [
@@ -310,7 +314,7 @@ function buildProbeMenu() {
   const list = menu.querySelector('.sim-probe-list');
   for (const k of PROBE_KEYS) {
     const cb = bind(el('input', { type: 'checkbox' }), 'check', () => cfg.probes[k], (v) => { cfg.probes[k] = v; });
-    list.append(el('label', {}, [cb, ` ${cfg.view.rowNames[k]}`]));
+    list.append(el('label', { title: cfg.view.probeTooltips[k] }, [cb, ` ${cfg.view.rowNames[k]}`]));
   }
   views.push(showSelectedProbes);
   // close when clicking outside of the menu
@@ -337,8 +341,7 @@ function drawBus(host, overlay) {
   s += `<text x="${xMid}" y="${yBus - 10}" text-anchor="middle" font-size="15">CAN bus</text>`;
   // measurement point of TX_bus: on the stub, below the transceiver pins
   trx.forEach((r, i) => {
-    s += probeSvg('txBus', xs[i], r.bottom - box.top + 13, 1, cfg.view.rowNames.txBus, cfg.view.colors.tx_bus,
-      { tooltip: cfg.view.txBusTooltip })
+    s += probeSvg('txBus', xs[i], r.bottom - box.top + 13, 1, cfg.view.rowNames.txBus, cfg.view.colors.tx_bus)
       + probeSvg('busVdiff', xs[i], r.bottom - box.top + 13, -1, cfg.view.rowNames.busVdiff, cfg.view.colors.tx_bus);
   });
   overlay.setAttribute('width', box.width);
@@ -353,7 +356,7 @@ function buildSetup() {
   const overlay = document.createElementNS(SVG_NS, 'svg');
   overlay.setAttribute('class', 'sim-setup-overlay');
   const bus = el('div', { class: 'sim-setup-bus' }, [
-    el('label', { class: 'sim-setup-cable' }, ['t_cable: ', numInput(() => cfg.bus.t_cable, (v) => { cfg.bus.t_cable = v; }), ' ns']),
+    el('label', { class: 'sim-setup-cable' }, [lbl('t_cable: '), numInput(() => cfg.bus.t_cable, (v) => { cfg.bus.t_cable = v; }), lbl(' ns')]),
   ]);
   const [n1, n2] = cfg.nodes.map(buildSetupNode);
   host.append(el('div', { class: 'sim-setup-nodes' }, [n1, el('div', { class: 'sim-setup-gap' }), n2]), bus, overlay);
@@ -512,6 +515,9 @@ function buildInput3(node) {
     ['a_fast_tx [ns]', 'a_fast_tx'], ['a_fast_rx [ns]', 'a_fast_rx'],
     ['t_select [ns]', 'tselect_threshold'],
     ['t_pas_rec_start [ns]', 't_pas_rec_start'],
+    ['t_wake [µs]', 't_wake'],
+    ['t_filter [ns]', 't_filter'],
+    ['t_flag [ns]', 't_flag'],
   ].map(([label, key]) => sliderRow(label, t, key));
   rows.push(
     tr(td('SIC→FAST [ns]'), td(), td(numInput(() => t().sic2fast, (v) => { t().sic2fast = v; }))),
@@ -793,8 +799,9 @@ let showSicTime = false;
 let showPhaseError = false;
 let showCanClock = false;
 let showTransceiver = true;
+let showTcWup = false;
 
-const viewCfg = () => ({ ...cfg, view: { ...cfg.view, dataBitPx: zoomPx, showSicTime, showPhaseError, showCanClock, showTransceiver, probes: cfg.probes } });
+const viewCfg = () => ({ ...cfg, view: { ...cfg.view, dataBitPx: zoomPx, showSicTime, showPhaseError, showCanClock, showTransceiver, showTcWup, probes: cfg.probes } });
 
 // Zoom so that time t stays at offsetPx from the left edge of the visible area.
 function zoomTo(px, t, offsetPx) {
@@ -830,6 +837,9 @@ function buildZoomBar(bar, getScroller) {
   const tc = el('input', { type: 'checkbox' });
   tc.checked = showTransceiver;
   tc.addEventListener('change', () => { showTransceiver = tc.checked; render(); });
+  const wup = el('input', { type: 'checkbox' });
+  wup.checked = showTcWup;
+  wup.addEventListener('change', () => { showTcWup = wup.checked; render(); });
   bar.append(
     btn('−', 'Zoom out', () => centerZoom(1 / z.step)),
     btn('+', 'Zoom in', () => centerZoom(z.step)),
@@ -838,7 +848,8 @@ function buildZoomBar(bar, getScroller) {
     el('label', { class: 'sim-zoom-info' }, [sic, ' SIC active recessive']),
     el('label', { class: 'sim-zoom-info' }, [pe, ' Phase Error']),
     el('label', { class: 'sim-zoom-info' }, [clk, ' CAN clock']),
-    el('label', { class: 'sim-zoom-info' }, [tc, ' Transceiver']),
+    el('label', { class: 'sim-zoom-info' }, [tc, ' Transceiver state']),
+    el('label', { class: 'sim-zoom-info' }, [wup, ' Transceiver WUP detection']),
   );
 }
 
@@ -976,6 +987,7 @@ function loadExample(example) {
   showSicTime = example.showSicTime === true;
   showPhaseError = example.showPhaseError === true;
   showTransceiver = example.showTransceiver !== false;
+  showTcWup = example.showTcWup === true;
   Object.assign(cfg.probes, defaultProbes());
   mergeKnown(cfg.probes, example.probes);
   setPins(example.markers);

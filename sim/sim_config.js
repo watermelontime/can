@@ -39,7 +39,8 @@ export function applyPreset(node, key) {
 // - txStartDelay (per node): "delay TX start by [field] ns"
 // - showSicTime: check box "SIC active recessive" (default false)
 // - showPhaseError: check box "Phase Error" (default false)
-// - showTransceiver: check box "Transceiver", bands TC state / TC preselect (default true)
+// - showTransceiver: check box "Transceiver state", bands TC state / TC preselect (default true)
+// - showTcWup: check box "Transceiver WUP detection", bands TC WUP state / TC mode (default false)
 // - probes: selected probes ("Probes" menu in the Setup), see defaultProbes(); omitted keys keep their default
 // - markers: times in ns of the pinned markers, any number, named A, B, C ... in list order (default: none)
 // - description: text shown in the "Description" box when the example is selected in the drop-down.
@@ -73,7 +74,7 @@ export const EXAMPLE_CONFIGS = [
     nodes: [
       { // ---- Node 1 ----
         df: 0,
-        txStartDelay: 400,
+        txStartDelay: 275,
         bt: {
           arb:  { brp: 1, prop:  79, ps1: 10, ps2: 10, sjw: 10 },
           data: {         prop:   0, ps1:  4, ps2:  3, sjw:  3 },
@@ -114,7 +115,7 @@ export const EXAMPLE_CONFIGS = [
     nodes: [
       { // ---- Node 1 ----
         df: 0,
-        txStartDelay: 400,
+        txStartDelay: 275,
         bt: {
           arb:  { brp: 1, prop:  82, ps1: 12, ps2: 12, sjw: 12 },
           data: {         prop:   0, ps1:  4, ps2:  3, sjw:  3 },
@@ -154,11 +155,11 @@ export const EXAMPLE_CONFIGS = [
     showPhaseError: true,
     showTransceiver: true,
     probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
-    markers: [667.9, 924.8, 1181.3, 1187.5, 8538],    // e.g. [2000, 4000]
+    markers: [1336.65, 1593.55, 1850.05, 1856.25, 9206.75],    // e.g. [2000, 4000]
     nodes: [
       { // ---- Node 1 ----
         df: 0,
-        txStartDelay: 400,
+        txStartDelay: 275,
         bt: {
           arb:  { brp: 1, prop:  82, ps1: 12, ps2: 12, sjw: 12 },
           data: {         prop:   0, ps1:  4, ps2:  3, sjw:  3 },
@@ -205,7 +206,7 @@ export const EXAMPLE_CONFIGS = [
     showSicTime: true,
     showTransceiver: true,
     probes: { txCc: true, txdTc: false, txBus: true, busVdiff: false, rxdTc: false, rxdSyncIn: false, rxCc: true },
-    markers: [5788],               // e.g. [2000, 4000]
+    markers: [6786],               // e.g. [2000, 4000]
     bus: { t_cable: 150 },
     nodes: [
       { // ---- Node 1 ----
@@ -367,7 +368,7 @@ function defaultNode(index) {
   return node;
 }
 
-// Slider ranges [min, max] in ns for channel / transceiver parameters (step 1).
+// Slider ranges [min, max] in ns (t_wake in µs) for channel / transceiver parameters (step 1).
 // Transceiver delays and asymmetries follow the ISO 11898-2 bounds of the spec (§6.5).
 export const SLIDER_RANGES = {
   t_cc_tc_tx:        [0, 100],
@@ -381,6 +382,9 @@ export const SLIDER_RANGES = {
   a_fast_rx:         [-5, 5],    // according to ISO 11898-2 spec
   tselect_threshold: [500, 980], // according to ISO 11898-2 spec
   t_pas_rec_start:   [0, 530],
+  t_wake:            [800, 10000], // µs, according to ISO 11898-2 spec (Table A.16)
+  t_filter:          [150, 950],   // t_Filter(1000), according to ISO 11898-2 spec (Table A.16)
+  t_flag:            [0, 250],     // according to ISO 11898-2 spec (Table A.16)
 };
 
 // Per-node path delays between CAN controller and transceiver.
@@ -408,6 +412,10 @@ function defaultTransceiver() {
     t_pas_rec_start: 530,    // ns, SIC active recessive phase after a rising edge / after entering SIC
     sic2fast: 205,           // ns (<= switches SIC -> FAST)
     fast2sic: 245,           // ns (>  switches FAST -> SIC)
+    // WUP detection (display only, sim_tc_wup.js)
+    t_wake: 800,             // µs, wake-up timeout
+    t_filter: 550,           // ns, CAN activity filter time t_Filter(1000)
+    t_flag: 250,             // ns, wake-up pattern signalling (WUP detected -> wake flagged)
   };
 }
 
@@ -481,13 +489,23 @@ function defaultView() {
       rxCc:       'RX_CC',
       tcState:    'TC state',
       tcPreselect:'TC preselect',
+      tcWupState: 'TC WUP state',
+      tcMode:     'TC mode',
     },
-    // Tooltip of the "sync" flip-flop in the setup.
-    syncTooltip: 'Synchronization to CAN Clock via 2 flip-flops.',
-    // Tooltip of TX_bus (probe in the setup and waveform label).
-    txBusTooltip: 'Level driven by this node (not the resulting bus level)',
     // Tooltip of the CAN clock waveform label.
     canClockTooltip: 'Clock of this node (incl. df); rising edge = clock edge of BTL and synchronizer',
+    // Tooltip of the "sync" flip-flop in the setup.
+    syncTooltip: 'Synchronization to CAN Clock via 2 flip-flops.',
+    // Tooltips of the probes (probe in the setup, "Probes" menu and waveform label); keys = PROBE_KEYS.
+    probeTooltips: {
+      txCc:       'TX output of the CAN controller',
+      txdTc:      'TX input at the transceiver TXD pin (is TX_CC delayed by t_cc_tc_tx)',
+      txBus:      'Digital (logical) level driven by this node (= not the resulting bus level)',
+      busVdiff:   'Bus level as differential voltage',
+      rxdTc:      'RX output at the transceiver RXD pin (= digital bus level delayed by t_tc_rx)',
+      rxdSyncIn:  'RX input at the sync flip-flop (= RXD_TC delayed by t_cc_tc_rx)',
+      rxCc:       'RX input of the CAN controller (= RX_syn delayed by t_sync_rx)',
+    },
     colors: {
       roleTx:    '#9eacfc', // Node state: Transmitter (old color: #dfe8f3)
       roleRx:    '#fce3bb', // Node state: Receiver
@@ -495,6 +513,7 @@ function defaultView() {
       // Field / subfield / bit / phase backgrounds, same values as the Frame Generator (frame/frame_draw.js).
       // Per field ID [a, b]: field band uses a; subfields alternate a, b, a, ...; bits follow their subfield.
       fieldColors: {
+        idleField: ['#e0e0e0', '#eeeeee'],
         sofField:  ['#B0BEC5', '#CFD8DC'],
         arbField:  ['#74c0ff', '#BBDEFB'],
         ctrlField: ['#89cc8b', '#b9ddba'],
@@ -526,16 +545,27 @@ function defaultView() {
       peNegLight: '#ef9a9a', // negative PE (early edge)
       peNegDark:  '#c62828', // negative PE (early edge) & PE > SJW (not fully correctable with the next sync)
       peNoSync:   '#e0e0e0', // node does not synchronize (transmitter in the data phase)
-      // Transceiver (TC)
-      stateSIC:    '#90caf9',
-      stateFastTx: '#a5d6a7',
-      stateFastRx: '#fce3bb',
-      activeRecessiveColor: '#ff6666', // background of TX_bus / RX_CC during active recessive
-      activeRecessiveOpacity: 0.25,    // overlapping phases (both nodes) look darker
+      // Bus
       busUndefinedColor: '#ff9800',    // Vdiff undetermined (dom + level_1, level_0 + level_1), also on RXD_TC / RX_syn / RX_CC
       busUndefinedOpacity: 0.5,
-      preFastTx:   '#a5d6a7', // TC preselect band, same as stateFastTx
-      preFastRx:   '#fce3bb', // TC preselect band, same as stateFastRx
+      // Transceiver (TC)
+      tcStateSIC:    '#90caf9',
+      tcStateFastTx: '#a5d6a7',
+      tcStateFastRx: '#fce3bb',
+      tcActiveRecessiveColor: '#ff6666', // background of TX_bus / RX_CC during active recessive
+      tcActiveRecessiveOpacity: 0.25,    // overlapping phases (both nodes) look darker
+      tcPreFastTx:   '#a5d6a7', // TC preselect band, same as tcStateFastTx
+      tcPreFastRx:   '#fce3bb', // TC preselect band, same as tcStateFastRx
+      // Transceiver WUP detection (bands TC WUP state / TC mode)
+      tcWupWait:     '#f5f5f5', // wait state
+      tcWupIni:      '#e0e0e0', // INI state
+      tcWupA:        '#fff9c4', // state A
+      tcWupB:        '#fff59d', // state B
+      tcWupC:        '#ffee58', // state C
+      tcWupD:        '#ffdc68', // state D (WUP detected)
+      tcModeLowPower:    '#f5f5f5',
+      tcModeWupDetected: '#ffdc68',
+      tcModeWakeFlagged: '#ffc6c5',
       // misc
       grid:   '#cccccc', // horizontal grid line between the two nodes in SVG
       nodeBackgroundColor: '#ffffff', // Setup: background of the node boxes

@@ -9,6 +9,7 @@
 import { RECESSIVE } from './sim_bittiming.js';
 import { STATE_FAST_TX, STATE_FAST_RX } from './sim_transceiver.js';
 import { FIELD_NAMES } from './sim_bsp.js';
+import { WUP_INI, WUP_A, WUP_B, WUP_C, WUP_D, TC_MODE_WUP_DETECTED, TC_MODE_WAKE_FLAGGED } from './sim_tc_wup.js';
 
 const ML = 96;          // width of the fixed label column (px)
 const CL = 4;           // left padding of the scrolling content (px)
@@ -138,9 +139,24 @@ function waveLabel(text, y, h, color, tooltip) {
 }
 
 function stateColor(state, colors) {
-  if (state === STATE_FAST_TX) return colors.stateFastTx;
-  if (state === STATE_FAST_RX) return colors.stateFastRx;
-  return colors.stateSIC;
+  if (state === STATE_FAST_TX) return colors.tcStateFastTx;
+  if (state === STATE_FAST_RX) return colors.tcStateFastRx;
+  return colors.tcStateSIC;
+}
+
+function wupStateColor(state, colors) {
+  if (state === WUP_INI) return colors.tcWupIni;
+  if (state === WUP_A) return colors.tcWupA;
+  if (state === WUP_B) return colors.tcWupB;
+  if (state === WUP_C) return colors.tcWupC;
+  if (state === WUP_D) return colors.tcWupD;
+  return colors.tcWupWait;
+}
+
+function tcModeColor(mode, colors) {
+  if (mode === TC_MODE_WUP_DETECTED) return colors.tcModeWupDetected;
+  if (mode === TC_MODE_WAKE_FLAGGED) return colors.tcModeWakeFlagged;
+  return colors.tcModeLowPower;
 }
 
 // Draws one node block starting at y0; returns { content, labels, height }.
@@ -284,17 +300,18 @@ function drawNode(node, result, view, y0) {
   const WAVE_H = view.rowHeightWave;
   const WAVE_M = (WAVE_H - view.waveAmplitude) / 2;  // top/bottom margin of the signal within its row
   const pr = view.probes;
+  const tips = view.probeTooltips;
   // Waveform rows in signal order: TX path -> bus -> RX path; only the selected probes (Setup, "Probes").
   const rows = [
     ...(view.showCanClock ? [{ label: names.canClock, clock: node.clkPer, color: colors.canClockColor,
       tooltip: `${view.canClockTooltip}: ${(1000 / node.clkPer).toFixed(3)} MHz` }] : []),
-    pr.txCc && { label: names.txCc, sig: node.txcc, color: colors.tx_cc },
-    pr.txdTc && { label: names.txdTc, sig: node.txdTc, color: colors.tx_cc },
-    pr.txBus && { label: names.txBus, sig: node.txbus, color: colors.tx_bus, hiZ: node.txHiZ, actRec: node.txActRec, tooltip: view.txBusTooltip },
-    pr.busVdiff && { label: names.busVdiff, vdiff: node.busVdiff, color: colors.tx_bus, actRec: node.busActRec, undef: node.busUndef },
-    pr.rxdTc && { label: names.rxdTc, sig: node.rxdTc, color: colors.rx_cc, actRec: node.rxdTcActRec, undef: node.rxdTcUndef },
-    pr.rxdSyncIn && { label: names.rxdSyncIn, sig: node.rxd, color: colors.rx_cc, actRec: node.rxdActRec, undef: node.rxdUndef },
-    pr.rxCc && { label: names.rxCc, sig: node.rxcc, color: colors.rx_cc, actRec: node.rxActRec, undef: node.rxUndef },
+    pr.txCc && { label: names.txCc, sig: node.txcc, color: colors.tx_cc, tooltip: tips.txCc },
+    pr.txdTc && { label: names.txdTc, sig: node.txdTc, color: colors.tx_cc, tooltip: tips.txdTc },
+    pr.txBus && { label: names.txBus, sig: node.txbus, color: colors.tx_bus, hiZ: node.txHiZ, actRec: node.txActRec, tooltip: tips.txBus },
+    pr.busVdiff && { label: names.busVdiff, vdiff: node.busVdiff, color: colors.tx_bus, actRec: node.busActRec, undef: node.busUndef, tooltip: tips.busVdiff },
+    pr.rxdTc && { label: names.rxdTc, sig: node.rxdTc, color: colors.rx_cc, actRec: node.rxdTcActRec, undef: node.rxdTcUndef, tooltip: tips.rxdTc },
+    pr.rxdSyncIn && { label: names.rxdSyncIn, sig: node.rxd, color: colors.rx_cc, actRec: node.rxdActRec, undef: node.rxdUndef, tooltip: tips.rxdSyncIn },
+    pr.rxCc && { label: names.rxCc, sig: node.rxcc, color: colors.rx_cc, actRec: node.rxActRec, undef: node.rxUndef, tooltip: tips.rxCc },
   ].filter(Boolean);
   for (const r of rows) {
     r.amp = r.vdiff ? view.waveAmplitudeBus : view.waveAmplitude;
@@ -339,7 +356,7 @@ function drawNode(node, result, view, y0) {
       ? `<g><title>${esc(r.tooltip)}</title>${rowLabel(r.label, yy, H, fs)}</g>`
       : waveLabel(r.label, yy, H, r.color, r.tooltip);
     rowBox.push({ top: yy, bottom: yy + H, band: false });
-    if (view.showSicTime) waves += overlay(r.actRec, yTop, r.amp, colors.activeRecessiveColor, colors.activeRecessiveOpacity);
+    if (view.showSicTime) waves += overlay(r.actRec, yTop, r.amp, colors.tcActiveRecessiveColor, colors.tcActiveRecessiveOpacity);
     if (r.clock) {
       waves += clockWave(r.clock, t1, x, pps, yTop, yBot, r.color, view);
       yy += H + WAVE_GAP;
@@ -379,25 +396,42 @@ function drawNode(node, result, view, y0) {
   if (rows.length) yy += WAVE_PAD - WAVE_GAP;  // same distance below the last waveform as above the first
   const tcTop = yy;
 
-  // Transceiver bands (TC state, TC preselect); omitted unless "Transceiver" is checked (view.showTransceiver).
+  // Transceiver bands (TC state, TC preselect); omitted unless "Transceiver state" is checked (view.showTransceiver).
+  // WUP bands (TC WUP state, TC mode); omitted unless "Transceiver WUP detection" is checked (view.showTcWup).
   let stateBand = '';
   let preBand = '';
-  if (view.showTransceiver) {
-    // Transceiver state band (coloured per mode).
-    labels += rowLabel(names.tcState, yy, ROW_H, fs);
-    const stateItems = node.txState.map((s) => ({
-      t0: s.t0, t1: s.t1, label: s.state, fill: stateColor(s.state, colors),
-    }));
-    stateBand = band(stateItems, x, yy, ROW_H, colors.stateSIC, '#222', fs);
-    yy += ROW_H;
+  let wupBands = '';
+  if (view.showTransceiver || view.showTcWup) {
+    if (view.showTransceiver) {
+      // Transceiver state band (coloured per mode).
+      labels += rowLabel(names.tcState, yy, ROW_H, fs);
+      const stateItems = node.txState.map((s) => ({
+        t0: s.t0, t1: s.t1, label: s.state, fill: stateColor(s.state, colors),
+      }));
+      stateBand = band(stateItems, x, yy, ROW_H, colors.tcStateSIC, '#222', fs);
+      yy += ROW_H;
 
-    labels += rowLabel(names.tcPreselect, yy, ROW_H, fs);
-    const preItems = node.txPre.map((s) => ({
-      t0: s.t0, t1: s.t1, label: s.state,
-      fill: s.state === STATE_FAST_TX ? colors.preFastTx : colors.preFastRx,
-    }));
-    preBand = band(preItems, x, yy, ROW_H, colors.preFastRx, '#222', fs);
-    yy += ROW_H;
+      labels += rowLabel(names.tcPreselect, yy, ROW_H, fs);
+      const preItems = node.txPre.map((s) => ({
+        t0: s.t0, t1: s.t1, label: s.state,
+        fill: s.state === STATE_FAST_TX ? colors.tcPreFastTx : colors.tcPreFastRx,
+      }));
+      preBand = band(preItems, x, yy, ROW_H, colors.tcPreFastRx, '#222', fs);
+      yy += ROW_H;
+    }
+    if (view.showTcWup) {
+      labels += rowLabel(names.tcWupState, yy, ROW_H, fs);
+      wupBands += band(node.tcWup.states.map((s) => ({
+        t0: s.t0, t1: s.t1, label: s.state, fill: wupStateColor(s.state, colors),
+      })), x, yy, ROW_H, colors.tcWupWait, '#222', fs);
+      yy += ROW_H;
+
+      labels += rowLabel(names.tcMode, yy, ROW_H, fs);
+      wupBands += band(node.tcWup.modes.map((s) => ({
+        t0: s.t0, t1: s.t1, label: s.state, fill: tcModeColor(s.state, colors),
+      })), x, yy, ROW_H, colors.tcModeLowPower, '#222', fs);
+      yy += ROW_H;
+    }
     addBands(tcTop, yy);
   } else if (rows.length) {
     yy -= WAVE_PAD;  // block ends at the bottom of the last waveform row
@@ -421,7 +455,7 @@ function drawNode(node, result, view, y0) {
       + `<text x="${(px + 4).toFixed(1)}" y="${textY(phaseY, ROW_H, fs)}" font-size="${fs}" fill="#d50000" font-weight="bold">${esc(view.errorText)}</text>`;
   }
 
-  return { content: svg + waves + stateBand + preBand + spLines + errMark, labels, height: yy + 10 - y0, peY };
+  return { content: svg + waves + stateBand + preBand + wupBands + spLines + errMark, labels, height: yy + 10 - y0, peY };
 }
 
 // Mapping between time (ns) and the x coordinate within the scrolling SVG.

@@ -1,6 +1,6 @@
 # CAN Bus Simulator — Specification V0.5
 
-> Status: **Implemented (V0.5.0).**
+> Status: **Implemented (V0.6.0).**
 > Folder: `sim/`. Fourth tool of the CAN Tools website.
 
 ---
@@ -11,8 +11,8 @@ A single-page browser tool that simulates **two CAN XL controllers** connected t
 SIC XL transceivers and a cable, and visualizes what happens on the wire during
 **arbitration, data transmission, and the ACK phase**.
 
-Each node starts transmitting at t = 0 or after its own configurable delay
-(`txStartDelay`, §6.4). The tool computes the complete signal
+Each node starts with one Idle bit (recessive) at t = 0 or after its own configurable delay
+(`txStartDelay`, §6.4) and decides at the SP of that bit whether it transmits (§7.1.1). The tool computes the complete signal
 history (static, one-shot) and renders, **per node**:
 
 - **A hierarchical state trace** (transmitter/receiver → phase → field → bit → bit-phase + SP).
@@ -76,6 +76,7 @@ sim/
   sim_bittiming.js        # bit-time math, SP, PWM parameter derivation (shared helpers for BTL/BSP)
   sim_pwm.js              # PWM encoding block (per node) after BTL — ADH…FPC0, PWMO offset, TX_CC symbol gen (§9)
   sim_transceiver.js      # transceiver model: delays, SIC/FAST asymmetry, PWM decode
+  sim_tc_wup.js           # transceiver wake-up pattern (WUP) detection, display only (§10.7)
   sim_channel.js          # cc<->tc path delays + cable delay
   sim_engine.js           # top-level simulation loop over fine time grid, produces signal/trace data
   sim_draw.js             # SVG rendering of per-node trace + 3 waveforms
@@ -135,10 +136,11 @@ The page consists of five parts (layout per Slide 1):
      (model: §7.0). `RX_CC` is the signal at the output; `t_cc_tc_rx` ends at the input.
    - Measurement points of the waveforms are marked in each node by an oscilloscope probe; its grip has the waveform color and
      carries the waveform name: `TX_CC` / `RX_CC` at the upper end of the TXD / RXD arrow (at the CAN controller, for `RX_CC` = output of "sync"; cable running outwards and up),
-     `TX_bus` on the stub directly below the transceiver. The `TX_bus` probe has a tooltip (`view.txBusTooltip`): it is the level
-     driven by this node, not the resulting bus level. Further probes: `TXD_TC` at the tip of the TXD arrow, `RXD_TC` at the start of
+     `TX_bus` on the stub directly below the transceiver (it is the level driven by this node, not the resulting bus level).
+     Further probes: `TXD_TC` at the tip of the TXD arrow, `RXD_TC` at the start of
      the RXD arrow (both at the transceiver pins, same height), `RX_syn` on RXD at the input of "sync", `Vdiff` on the stub opposite of `TX_bus`.
-     The grip gets longer for long names.
+     The grip gets longer for long names. Every probe has a tooltip (`view.probeTooltips[key]`, key = `PROBE_KEYS`),
+     also shown at its check box in "⚙ Probes" and at its waveform name (§13.2).
    - **"⚙ Probes"** (right of the heading "Setup"): drop-down with one check box per probe, in signal order
      `TX_CC`, `TXD_TC`, `TX_bus`, `Vdiff`, `RXD_TC`, `RX_syn`, `RX_CC` (`PROBE_KEYS`, `cfg.probes`).
      Default: `TX_CC`, `TX_bus`, `RX_CC`. Only selected probes are drawn in the Setup and shown as waveforms in the
@@ -153,7 +155,7 @@ The page consists of five parts (layout per Slide 1):
      `EXAMPLE_CONFIGS` (`sim_config.js`). Loading resets all parameters to their defaults and then applies
      the values given in the example; omitted parameters keep their default. Besides the node and bus
      parameters (incl. `txStartDelay` of each node) an example can set `showSicTime` ("SIC active recessive", default off), `showPhaseError` ("Phase Error",
-     default off), `showTransceiver` ("Transceiver", default on), `probes` (probe selection, §6) and `markers` (list of pinned marker times in ns, default none).
+     default off), `showTransceiver` ("Transceiver state", default on), `showTcWup` ("Transceiver WUP detection", default off), `probes` (probe selection, §6) and `markers` (list of pinned marker times in ns, default none).
    - Column **Description**: shows the `description` of the example currently selected in the drop-down
      (updates on selection, not only on Load). Each example defines its own `description` text:
      line break = new line, empty line = new paragraph, lines starting with `- ` = bullet list,
@@ -256,7 +258,7 @@ The XLFF field list and sizes follow the XL frame definition in `frame/frame_def
 | `t_cc_tc_tx` | CC → transceiver (TX path) | 10 ns |
 | `t_cc_tc_rx` | transceiver → input of the RXD synchronizer (RX path), without the synchronization delay (§7.0) | 15 ns |
 | `t_cable` | transceiver ↔ transceiver (bus propagation) | 20 ns |
-| `txStartDelay` (per node) | The node is idle (Role = Idle) until this time, then starts transmitting. A recessive→dominant edge seen while idle is a hard sync on SOF; if the node has not started transmitting by the SP of that SOF, it becomes receiver from that SP on | 0 ns |
+| `txStartDelay` (per node) | The node is idle (Role = Idle) until this time, then sends one Idle bit before its SOF; at the SP of the Idle bit it becomes transmitter (recessive sampled) or receiver (dominant sampled). A recessive→dominant edge seen before that SP is a hard sync: the Idle bit starts at the edge or, if it already started, is lengthened (§7.1.1) | 0 ns |
 
 ### 6.5 Transceiver (per node, SIC XL) (Input 3)
 | Symbol | Meaning | Min (ISO 11898-2) | Max (ISO 11898-2) |
@@ -270,11 +272,14 @@ The XLFF field list and sizes follow the XL frame definition in `frame/frame_def
 | `tselect_threshold` | preselection time (§10.3) | 500 ns | 980 ns (default 700 ns) |
 | `t_pas_rec_start` | SIC active recessive duration (§10.5) | 0 ns | 530 ns (default) |
 | `SIC→FAST` / `FAST→SIC` | mode switch thresholds (§10.4) | — | default 205 ns / 245 ns |
+| `t_wake` | wake-up timeout, WUP detection (§10.7) | 800 µs (default) | 10000 µs |
+| `t_filter` | CAN activity filter time t_Filter(1000), WUP detection (§10.7) | 150 ns | 950 ns (default 550 ns) |
+| `t_flag` | wake-up pattern signalling, WUP detection (§10.7) | 0 ns | 250 ns (default) |
 
 Each asymmetry is a **slider** ranging within the ISO-defined bounds (as specified in the table). Asymmetry is applied **only to the rising (recessive-going) edge**.
 
 All channel delays (§6.4; except `t_cable`) and transceiver parameters except `SIC→FAST` / `FAST→SIC` are set with a **slider
-(step 1 ns)** plus a number field showing the value; slider ranges are defined in `SLIDER_RANGES`
+(step 1 ns; `t_wake` step 1 µs)** plus a number field showing the value; slider ranges are defined in `SLIDER_RANGES`
 (`sim_config.js`). `SIC→FAST` / `FAST→SIC` remain plain number fields.
 
 > The Min/Max bounds are ISO 11898-2 placeholders (final values to be provided by the user); the **default** value equals the Max column.
@@ -284,7 +289,7 @@ All essential parameters shall be user-configurable from a **central place** (`d
 `sim_config.js`), including:
 - Colors of the waveforms and graphics (incl. SP line `spLine`, the four bit-phase greys
   `segSync` / `segProp` / `segPs1` / `segPs2`, transceiver state colors, preselection colors
-  `preFastTx` / `preFastRx`, role colors `roleTx` / `roleRx` / `roleIdle`, phase error colors
+  `tcPreFastTx` / `tcPreFastRx`, role colors `roleTx` / `roleRx` / `roleIdle`, phase error colors
   `pePosLight` / `pePosDark` / `peNegLight` / `peNegDark` / `peNoSync`).
 - Field colors `fieldColors`, keyed by field ID (`sofField`, `arbField`, `ctrlField`, `dataField`, `crcField`,
   `ackField`, `eofField`); display names come from `FIELD_NAMES` (`sim_bsp.js`).
@@ -295,7 +300,7 @@ All essential parameters shall be user-configurable from a **central place** (`d
 - Waveform line width `waveLineWidth`, waveform row height `rowHeightWave` and signal height `waveAmplitude`
   (one value each for all waveforms); top/bottom margin of the signal in its row = `(rowHeightWave − waveAmplitude) / 2`
   (not limited; an odd difference gives a half-pixel margin).
-- Band row height `rowHeightBand` (Role … Bit phase, Phase error, TC state, TC preselect).
+- Band row height `rowHeightBand` (Role … Bit phase, Phase error, TC state, TC preselect, TC WUP state, TC mode).
 - Separator lines between the row names (`rowLineNameSeparator`: color, width).
 - Vdiff (§13.2): signal height `waveAmplitudeBus`, edge duration `vdiffEdgeNs`, level labels `vdiffLevelNames` /
   `fontSize.vdiffLevel`; undetermined level `busUndefinedColor`, `busUndefinedOpacity`.
@@ -385,17 +390,25 @@ this drift drives the arbitration/sample-point behaviour the tool visualizes.
 - When a synchronization makes a bit start at the edge, the edge tq (already elapsed) becomes the **SyncSeg** of
   that bit.
 - **Hard synchronization:**
-  - **SOF:** Each node starts transmitting SOF at t = 0 or, with `txStartDelay`, after an idle
-    phase (see below). A transmitter's bit timing starts with
-    its **own SOF transmission**. Hard sync at SOF follows the general rules: a **receiver** always hard-syncs,
+  - **Idle bit and SOF:** Each node is idle (drives recessive, Role = Idle) until `txStartDelay` (quantized to
+    its clock; 0 = start of the simulation), then sends one **Idle bit** (recessive, arbitration bit timing,
+    Field / SubField / Bit = "Idle") before its SOF. At the **SP of the Idle bit** the node decides:
+    - `RX_CC` recessive: the node becomes **transmitter** at once (Role changes at the SP); it sends its SOF
+      from the end of the Idle bit on.
+    - `RX_CC` dominant: the node becomes **receiver** at once; the Idle bit was the other node's SOF, the node
+      follows the other node's frame from ID28 on (the bit stays labeled "Idle").
+  - **Hard sync before the SP of the Idle bit:** before its Idle bit the node evaluates `RX_CC` at the end of
+    every (arbitration) tq. A recessive→dominant edge before the SP of the Idle bit is a hard sync, the decision
+    is made at the (shifted) SP:
+    - edge before `txStartDelay` (no Idle bit yet): the Idle bit starts at the edge, the edge tq becomes its
+      SyncSeg. An edge seen in the same tick as `txStartDelay` has priority (hard sync first).
+    - edge during the Idle bit: the Idle bit keeps its start; its PhaseSeg1 is lengthened by the full phase
+      error (no SJW limit, like the DL1 hard sync). SP and bit end are the same as if the bit restarted at the edge.
+  - **Hard sync after the SP of the Idle bit** (node is transmitter): the node's SOF starts at the edge
+    (PhaseSeg2 of the Idle bit shortened).
+  - **SOF:** Hard sync at SOF follows the general rules: a **receiver** always hard-syncs,
     a **transmitter only on early edges** (the received SOF edge is a late edge while the transmitter is already
     sending `0`, so it is not used).
-  - **Idle node (before its `txStartDelay`):** the node drives recessive and evaluates `RX_CC` at the end of
-    every (arbitration) tq. A recessive→dominant edge is a hard sync: the edge tq becomes the SyncSeg of a SOF.
-    If the node's transmission start falls into this SOF before or at its SP, it becomes transmitter of its own
-    frame; otherwise it becomes **receiver from the SP of the SOF on**. An edge seen in the same tick as the
-    transmission start has priority (hard sync first). Without an edge, the node starts its own SOF at
-    `txStartDelay` (quantized to its clock).
   - **XLF → resXL** edge (receivers only): if the edge is seen after the SP of XLF or during resXL, resXL
     starts at the edge.
   - **DL1** edge, i.e. the edge at the end of the DH\* bits (receivers only), hard sync without SJW limit:
@@ -469,7 +482,8 @@ The BSP tracks and exposes, for the trace: role (transmitter/receiver), phase, f
     (incl. the position of its ACK slot).
 
 ### 7.5 Arbitration & ACK scenario (default)
-1. Each node starts SOF at t = 0 or after its `txStartDelay` (own bit timing, no SOF hard sync for a
+1. Each node sends one Idle bit at t = 0 or after its `txStartDelay` and becomes transmitter at its SP
+   (§7.1.1, own bit timing, no SOF hard sync for a
    transmitter) and both transmit their configured frames.
 2. During arbitration, the node that sends recessive but reads dominant at SP loses and becomes receiver.
 3. The winner continues transmitting through control/data/CRC.
@@ -613,6 +627,26 @@ derived as a differential level (`sim_vdiff.js`):
 - **Edges:** the sloped edges of `Vdiff` (`vdiffEdgeNs`, §13.2) are drawn only; the simulation works with
   infinitely steep edges (wired-AND, §10.5). `Vdiff` is never evaluated by the simulation.
 
+### 10.7 Wake-up pattern (WUP) detection (display only)
+Model of the bus wake-up detection WUP4 (ISO 11898-2, Figure A.16 / A.17, timings Table A.16) in `sim_tc_wup.js`.
+It is evaluated after the simulation and has **no effect** on the simulation.
+- **Input:** digital bus level at the node = wired-AND of its own `TX_bus` and the far `TX_bus` after `t_cable`
+  (= `RXD_TC` without `t_tc_rx` and asymmetry).
+- **Filter:** a level counts when it lasts **continuously longer than `t_filter`**; every bus edge restarts the
+  `t_filter` timer. The transition takes place `t_filter` after the start of the level.
+- **States** (band "TC WUP state"):
+  | State | Transition |
+  |---|---|
+  | `wait` (6, start state) | recessive > `t_filter` → `INI`. The `t_filter` timer starts on entering the state (also at t = 0), no edge needed. |
+  | `INI` (1) | dominant > `t_filter` → `A`; `t_wake` starts |
+  | `A` (2) | recessive > `t_filter` → `B`; `t_wake` expired → `wait` |
+  | `B` (3) | dominant > `t_filter` → `C`; `t_wake` expired → `wait` |
+  | `C` (4) | recessive > `t_filter` → `D`; `t_wake` expired → `wait` |
+  | `D` (5) | WUP detected; the state is never left |
+- **Mode** (band "TC mode"): `low-power` until `D` is reached, then `WUP detected` for `t_flag`, then
+  `wake flagged` (`t_flag` = 0: directly `wake flagged`).
+- `t_wake` (≥ 800 µs) is much longer than a simulated frame, so its expiry is normally not visible.
+
 ---
 
 ## 11. Cable Model
@@ -625,7 +659,7 @@ other node's transceiver (both directions). A node sees its own bus output witho
 ## 12. Simulation Engine (clocked co-simulation)
 
 1. Build each node's bit sequence from its frame config (fields, stuff bits, configured CRCs, ACK, EOF).
-2. Each node starts SOF at t = 0 or after its idle phase (`txStartDelay`, §7.1.1).
+2. Each node starts its Idle bit at t = 0 or after its idle phase (`txStartDelay`), its SOF follows the Idle bit (§7.1.1).
 3. **Clocked co-simulation:** the RXD synchronizer, BTL, BSP and PWM encoder of each node tick on the node's **own clock**
    (period `1 / (clk · (1 + df))`). Clock ticks of both nodes are processed in **global time order**.
    Transceiver, channel and bus are not clocked; they run **online** on the edges produced so far:
@@ -649,7 +683,7 @@ Rendered as a single SVG containing one block per node, stacked. Shared horizont
 all node blocks, so all nodes scroll together. The node headlines and row names are drawn in a separate,
 fixed label column to the left of the scrolling SVG, so they stay in place while scrolling.
 The names of the waveforms (`TX_CC`, `TX_bus`, `RX_CC`) are badges in the waveform color, matching the probes in the
-Setup; `TX_bus` has the same tooltip as its probe. The optional CAN clock row (§13.2) has a plain row name.
+Setup; each has the same tooltip as its probe. The optional CAN clock row (§13.2) has a plain row name.
 
 **Row layout (vertical):**
 - Bands: height `rowHeightBand`, directly adjacent to each other.
@@ -659,9 +693,9 @@ Setup; `TX_bus` has the same tooltip as its probe. The optional CAN clock row (�
   Next to a band the line lies exactly on the band edge; between two waveform rows it lies in the middle of the gap.
 
 ### 13.1 Per-node hierarchical trace (7 levels)
-1. **Role:** transmitter / receiver / idle (a node before its transmission start or SOF).
+1. **Role:** transmitter / receiver / idle (a node before the SP of its Idle bit).
 2. **Phase:** arbitration phase / data phase.
-3. **Field:** only the frame fields as used in the Frame Generator (`frame/frame_definitions.js`):
+3. **Field:** Idle (the Idle bit before the SOF, §7.1.1) and the frame fields as used in the Frame Generator (`frame/frame_definitions.js`):
    SOF, Arbitration field, Control field, Data field, CRC field, ACK field, EOF.
 4. **SubField:** the sub-field name (e.g. Priority ID, ADS, SDT, DLC, AF, Byte0, FCRC, FCP, DAS); for
    single-bit elements (e.g. RRS, IDE, SEC, ACK slot) the bit name (then visible twice, intended).
@@ -735,8 +769,8 @@ left-aligned for spans wider than 300 px. Labels that do not fit their span are 
 - `RX_CC` — what the controller sees (output of the synchronizer).
 - **Undetermined** bus level (§10.6): rectangle over the amplitude (`busUndefinedColor`, `busUndefinedOpacity`) on
   `Vdiff`, `RXD_TC`, `RX_syn` and `RX_CC`; on `Vdiff` the line is drawn at the recessive level.
-- **Active recessive** phases (§10.5) are shown as a semi-transparent red background (`activeRecessiveColor`,
-  `activeRecessiveOpacity`, height of the waveform) when "SIC active recessive" is checked (default off);
+- **Active recessive** phases (§10.5) are shown as a semi-transparent red background (`tcActiveRecessiveColor`,
+  `tcActiveRecessiveOpacity`, height of the waveform) when "SIC active recessive" is checked (default off);
   not on `TX_CC` / `TXD_TC`:
   - `TX_bus`: the node's own phases;
   - `Vdiff`: the own phases and the far node's phases after `t_cable`;
@@ -761,9 +795,13 @@ Waveforms are drawn without background fill and without a bounding box.
 ### 13.5 Transceiver state display
 - Each node's transceiver **state** (SIC / FAST_TX / FAST_RX) is visualized over time (row "TC state").
 - Below it, row **"TC preselect"** shows the FAST mode preselected by the `tselect` timer (FAST_TX / FAST_RX,
-  colors `preFastTx` / `preFastRx`, same as the state colors); it starts with the default preselection FAST_RX.
-- Both rows are only shown when the check box **"Transceiver"** (button row, after "CAN clock") is checked;
+  colors `tcPreFastTx` / `tcPreFastRx`, same as the state colors); it starts with the default preselection FAST_RX.
+- Both rows are only shown when the check box **"Transceiver state"** (button row, after "CAN clock") is checked;
   default on. When unchecked, the node block ends at the bottom of the `RX_CC` row.
+- Below them, rows **"TC WUP state"** (`wait`, `INI`, `A`, `B`, `C`, `D`; colors `tcWupWait`, `tcWupIni`, `tcWupA`, `tcWupB`, `tcWupC`, `tcWupD`)
+  and **"TC mode"** (`low-power`, `WUP detected`, `wake flagged`; colors `tcModeLowPower`, `tcModeWupDetected`,
+  `tcModeWakeFlagged`) show the WUP detection (§10.7). Both rows are only shown when the check box
+  **"Transceiver WUP detection"** (after "Transceiver state") is checked; default off, independent of "Transceiver state".
 
 ### 13.6 Horizontal scaling / zoom
 - The **full frame** is shown by default (fitted to the visible width on page load); the user can **scroll left/right** (as in the Frame Generator view).

@@ -30,6 +30,7 @@ const bit = (name, field, phase, value, extra = {}) => ({
 });
 
 // Field IDs (bit.field); display names as used in frame/frame_definitions.js.
+const F_IDLE = 'idleField';
 const F_SOF = 'sofField';
 const F_ARB = 'arbField';
 const F_CTRL = 'ctrlField';
@@ -39,6 +40,7 @@ const F_ACK = 'ackField';
 const F_EOF = 'eofField';
 
 export const FIELD_NAMES = {
+  [F_IDLE]: 'Idle',
   [F_SOF]: 'SOF',
   [F_ARB]: 'Arbitration field',
   [F_CTRL]: 'Control field',
@@ -47,6 +49,10 @@ export const FIELD_NAMES = {
   [F_ACK]: 'ACK field',
   [F_EOF]: 'EOF',
 };
+
+// Bus idle bit before the SOF (arbitration bit timing, not part of the frame). At its SP the node
+// decides: recessive => transmitter (SOF follows), dominant => receiver of the other node's frame.
+export const IDLE_BIT = bit('Idle', F_IDLE, 'arb', RECESSIVE);
 
 // Build the un-stuffed, ordered bit list for one node's frame.
 function buildRawBits(node) {

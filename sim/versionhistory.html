@@ -30,6 +30,17 @@
       </thead>
       <tbody>
         <tr>
+          <td>0.6.0</td>
+          <td>2026-12-27</td>
+          <td>
+            <ul>
+              <li>Simulation starts with one Idle bit before the SOF; at the SP of the Idle bit a node becomes transmitter (recessive) or receiver (dominant); a hard sync before that SP lengthens the Idle bit</li>
+              <li>Transceiver WUP detection (wake-up pattern, ISO 11898-2 WUP4): new parameters t_wake, t_filter, t_flag; bands "TC WUP state" and "TC mode" (check box "Transceiver WUP detection", default off)</li>
+              <li>Tooltips for all probes (Setup, "Probes" menu, waveform names)</li>
+            </ul>
+          </td>
+        </tr>
+        <tr>
           <td>0.5.0</td>
           <td>2026-12-13</td>
           <td>
