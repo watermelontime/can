@@ -248,7 +248,7 @@ Each CRC input bit stream is appended with n_CRC zero bits before the polynomial
 ### 6.0 General Pipeline
 
 ```
-User presses "Show Frame"
+Page load or any input change
         │
         ▼
 ┌─────────────────────────────────┐
@@ -857,7 +857,7 @@ All user-controllable fields are always **visible**. Fields not applicable to th
 
 **Data input format:** Both `DE AD BE EF` (space-separated hex bytes) and `DEADBEEF` (continuous hex string) are accepted.
 
-**Button:** `[Show Frame]` — triggers the full pipeline.
+**Automatic update:** every input change triggers the full pipeline (no button). Text inputs trigger it 150 ms after the last keystroke; bit rates and sample points only when the value is committed (Enter or leaving the field).
 
 **Format bits** (SOF, IDE, FDF, XLF, RTR, SRR, RRS, r0, r1, res, resXL, ADH, DH1, DH2, DL1, etc.) are **NOT shown** in the input area. They are set internally by the code based on the selected frame type.
 
@@ -888,7 +888,7 @@ All user-controllable fields are always **visible**. Fields not applicable to th
 - **Bit names** only shown when **"show bit names"** is checked (text rotated 90°, not touching waveform)
 - **"use color"** → colored background rectangles behind each bit (color per group/field)
 - **"use color stuff bit"** → stuff bits get a colored background rectangle (orange)
-- All checkboxes take effect only when **"Show Frame"** is pressed (not live-updating)
+- All checkboxes take effect immediately (live-updating)
 - Waveform: dominant (0) = **low**, recessive (1) = **high**
 - SVG height is **fixed**; container scrolls **horizontally only**
 
@@ -997,7 +997,7 @@ For stuff bits, `element_name` is set to `"stuff"` and `field_name` is the field
 │ VCID / AF    │  Export: [SVG] [PNG] [CSV]                                │
 │ ACK slot     │                                                           │
 │              │                                                           │
-│ [Show Frame] │                                                           │
+│              │                                                           │
 └──────────────┴───────────────────────────────────────────────────────────┘
 ```
 

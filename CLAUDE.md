@@ -4,8 +4,8 @@ Static site (HTML, CSS, plain JavaScript modules), no build step. Hosted under `
 
 ## Structure
 - `frame/`: CAN Frame Generator
-- `reg_eval/`: CAN Register Evaluator
-- `xl_bt/`: CAN XL Bit Timing Configurator
+- `reg/`: CAN Register Evaluator
+- `btxl/`: CAN XL Bit Timing Configurator
 - `sim/`: CAN Bus Simulator
 - `menu.js`, `footer.js`, `styles.css`: shared by the pages
 

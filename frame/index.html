@@ -120,9 +120,6 @@
             </td>
           </tr>
         </table>
-
-        <br />
-        <button type="button" id="showFrameBtn" class="styled-button">Show Frame</button>
       </div>
 
       <!-- ════════════════ Column 2: Output ════════════════ -->
@@ -164,7 +161,7 @@
 
         <!-- SVG container -->
         <div class="svg-wrapper" id="svgContainer">
-          <p style="color:#999;padding:1em;">Press "Show Frame" to generate the waveform.</p>
+          <p style="color:#999;padding:1em;">The waveform will appear here.</p>
         </div>
 
         <!-- Export row -->
@@ -179,7 +176,7 @@
         <!-- Info display -->
         <div>
           <b>Frame Information</b>
-          <pre id="infoDisplay" class="info-display">Frame information will appear here after pressing "Show Frame".</pre>
+          <pre id="infoDisplay" class="info-display">Frame information will appear here.</pre>
         </div>
       </div>
     </div>
@@ -201,15 +198,15 @@
             <li>Enter the <b>frame content</b>: ID, DLC, control bits (e.g. BRS, ESI), for CAN XL additionally
               SDT, VCID and AF, and the data bytes in hex (e.g. "DE AD BE EF").</li>
             <li>Select the value of the ACK slot: 1 (no ACK) or 0 (ACK received).</li>
-            <li>Press the button "<b>Show Frame</b>" to generate the waveform. Done</li>
+            <li>The waveform is updated automatically on every change. Done</li>
           </ol>
           <h3>Display Options</h3>
           <ul>
             <li>Use the checkboxes in the header of the "Generated CAN Frame" pane to change the visualization.</li>
             <li>"Arb-bits longer" draws the bits of the arbitration phase wider than the bits of the data phase.</li>
             <li>The switch "Real Arb/Data bit ratio" scales the bit widths according to real bit rates. Enter the
-            bit rate and sample point (SP) of the arbitration phase and (for CAN FD/XL) the data phase, then press
-            "Show Frame" again.</li>
+            bit rate and sample point (SP) of the arbitration phase and (for CAN FD/XL) the data phase. The waveform
+            is updated when you press Enter or leave the input field.</li>
           </ul>
           <h3>Export & information</h3>
           <ul>

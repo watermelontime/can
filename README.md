@@ -8,14 +8,16 @@ It provides practical helpers for:
 - evaluating CAN register settings
 - exploring CAN XL bit timing configuration
 - generating visual CAN frames for learning and testing
+- simulating the signals between two CAN XL nodes on the bus
 
 ## Project overview
 
 The landing page in [index.html](index.html) links to the available tools:
 
-- [reg_eval/index.html](reg_eval/index.html) — CAN Register Evaluator
-- [xl_bt/index.html](xl_bt/index.html) — CAN XL Bit Timing Calculator
+- [reg/index.html](reg/index.html) — CAN Register Evaluator
+- [btxl/index.html](btxl/index.html) — CAN XL Bit Timing Calculator
 - [frame/index.html](frame/index.html) — CAN Frame Generator
+- [sim/index.html](sim/index.html) — CAN Bus Simulator
 
 ## Purpose
 

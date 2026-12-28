@@ -565,7 +565,7 @@ function defaultView() {
       tcWupD:        '#ffdc68', // state D (WUP detected)
       tcModeLowPower:    '#f5f5f5',
       tcModeWupDetected: '#ffdc68',
-      tcModeWakeFlagged: '#ffc6c5',
+      tcModeWakeFlagged: '#b0fcb3', // hellrot ffc6c5
       // misc
       grid:   '#cccccc', // horizontal grid line between the two nodes in SVG
       nodeBackgroundColor: '#ffffff', // Setup: background of the node boxes

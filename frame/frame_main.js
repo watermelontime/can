@@ -5,20 +5,27 @@
 import { CanFrame } from './frame_builder.js';
 import { drawFrame } from './frame_draw.js';
 import { exportSVG, exportPNG, exportCSV, exportVHDL } from './frame_export.js';
-import { EXAMPLE_CONFIGS } from './frame_definitions.js';
+import { EXAMPLE_CONFIGS, INITIAL_FRAME } from './frame_definitions.js';
 
 // Application version shown next to the page title
-const APP_VERSION = 'V1.2.1';
+const APP_VERSION = 'V1.3.0';
 
 var myFrame = null;
+
+// Delay between the last keystroke in a text input and the redraw
+// (a redraw takes several 100 ms for long CAN XL frames)
+var REDRAW_DELAY_MS = 150;
+var redrawTimer = null;
 
 // =============================================================================
 // Init — runs when page loads
 // =============================================================================
 function frameInit() {
   // Attach event listeners
-  document.getElementById("frameTypeSelect").addEventListener("change", onFrameTypeChange);
-  document.getElementById("showFrameBtn").addEventListener("click", onShowFrame);
+  document.getElementById("frameTypeSelect").addEventListener("change", function() {
+    onFrameTypeChange();
+    onShowFrame();
+  });
   document.getElementById("loadExampleBtn").addEventListener("click", onLoadExample);
 
   document.getElementById("btnExportSVG").addEventListener("click", function() {
@@ -46,6 +53,18 @@ function frameInit() {
     document.getElementById(displayChkIds[i]).addEventListener("change", _redraw);
   }
 
+  // Show the frame on every input change
+  // Text/number inputs: while typing (delayed)
+  ["inputID", "inputDLC", "inputSDT", "inputVCID", "inputAF", "inputData"].forEach(function(id) {
+    document.getElementById(id).addEventListener("input", _scheduleShowFrame);
+  });
+  // Checkboxes/selects: immediately.
+  // Bit rates/SPs: only when the value is committed, because onShowFrame() clamps them to their limits.
+  ["inputBRS", "inputESI", "inputRRS", "inputSEC", "inputACK",
+   "inputArbBitrate", "inputArbSP", "inputDataBitrate", "inputDataSP"].forEach(function(id) {
+    document.getElementById(id).addEventListener("change", onShowFrame);
+  });
+
   // Drag-to-scroll (pan) the SVG waveform with the mouse
   _enableDragScroll(document.getElementById("svgContainer"));
 
@@ -62,8 +81,26 @@ function frameInit() {
     versionEl.textContent = APP_VERSION;
   }
 
-  // Apply settings from a shared link (#cfg=...) and show the frame
+  // Show a frame: settings from a shared link (#cfg=...) or the initial frame
   if (_applySettingsFromHash()) onShowFrame();
+  else _loadInitialFrame();
+}
+
+// =============================================================================
+// Load and show the initial frame (INITIAL_FRAME in frame_definitions.js)
+// =============================================================================
+function _loadInitialFrame() {
+  document.getElementById("frameTypeSelect").value = INITIAL_FRAME.frameType;
+  onFrameTypeChange();
+
+  var examples = EXAMPLE_CONFIGS[INITIAL_FRAME.frameType] || [];
+  var idx = examples.findIndex(function(ex) { return ex.name === INITIAL_FRAME.example; });
+  if (idx < 0) {
+    console.warn("[Warning] INITIAL_FRAME not found in EXAMPLE_CONFIGS:", INITIAL_FRAME);
+    idx = 0;
+  }
+  document.getElementById("exampleSelect").value = idx;
+  onLoadExample();
 }
 
 // =============================================================================
@@ -323,7 +360,7 @@ function onLoadExample() {
     }).join(" ");
   }
 
-  // Auto-trigger "Show Frame"
+  // Show the loaded example
   onShowFrame();
 }
 
@@ -360,7 +397,7 @@ function onRealBitRatioToggle() {
   // Update VHDL button visibility
   _updateVHDLButtonVisibility();
 
-  // Auto-trigger "Show Frame" if a frame was already generated
+  // Update the frame if one was already generated
   if (myFrame) onShowFrame();
 }
 
@@ -387,9 +424,19 @@ function _clampInput(id, min, max) {
 }
 
 // =============================================================================
-// "Show Frame" button pressed → full pipeline
+// Show the frame after a short delay; restarted by each keystroke
+// =============================================================================
+function _scheduleShowFrame() {
+  clearTimeout(redrawTimer);
+  redrawTimer = setTimeout(onShowFrame, REDRAW_DELAY_MS);
+}
+
+// =============================================================================
+// Read inputs, build and show the frame → full pipeline
 // =============================================================================
 function onShowFrame() {
+  clearTimeout(redrawTimer); // a pending delayed redraw is not needed any more
+
   var ft = document.getElementById("frameTypeSelect").value;
 
   // Create CanFrame
@@ -440,7 +487,7 @@ function onShowFrame() {
   _updateInfoDisplay(myFrame);
 
   // Debug
-  console.log("myFrame with fields:", myFrame); // DEBUG
+  // console.log("myFrame with fields:", myFrame); // DEBUG
 }
 
 // =============================================================================

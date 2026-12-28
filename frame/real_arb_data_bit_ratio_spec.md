@@ -34,7 +34,7 @@
 ## 4. Export Logic (frame_export.js)
 - The "Download VHDL" button is only visible when **both** conditions are met:
   1. `realBitRatio` is ON, **and**
-  2. The frame has been generated (i.e. the user clicked "Show Frame").
+  2. The frame has been generated (done automatically on page load and on every input change).
 - When either condition is not met, the button is hidden.
 - VHDL file:
   - Entity: `FRAME_GENERATOR` (parametrized for bit rates and SPs)

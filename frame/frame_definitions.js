@@ -586,6 +586,9 @@ export var EXAMPLE_CONFIGS = {
   ]
 };
 
+// Frame shown on page load: frame type + name of an entry in EXAMPLE_CONFIGS
+export var INITIAL_FRAME = { frameType: "XL_XBFF", example: "min. edges data" };
+
 /**
  * Master function: get field definition for any frame type.
  */

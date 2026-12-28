@@ -2,7 +2,7 @@
 /* sim/style_sim.css — styling for the CAN Bus Simulator tool. */
 
 .sim-intro {
-  max-width: 70em;
+  /*max-width: 70em;*/
   margin: 0.5em 1em 1em;
   color: #444;
 }
