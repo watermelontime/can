@@ -20,8 +20,6 @@
        * CRC errors are not checked
      - Additionally, an RX node detects an Error, when the bit sampled differs from the bit transmitted. This is done to detect wrong behavior immediatelly.
 
-- Label the Markers with A, B, C, ...
-
 x Visual: The checkboxes for RRS and SEC are not left aligned to the other input fields.
 
 x "Example configuration" area has to be restructured visualy

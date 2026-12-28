@@ -10,5 +10,5 @@ x output 3: register values: error figure shall be shown (currently the last fig
 / add tdc visualization => not necessary
 x transceiver type: make figures more realistic, draw as SVG?
 x favicon.ico not visible in version history files
-- Goatcounter: correctly bind in all files
+x Goatcounter: correctly bind in all files
 - optimize styles: e.g. button has big margin below button, but drop down not!
