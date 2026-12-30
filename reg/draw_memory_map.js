@@ -14,12 +14,11 @@
 //     .addrHighByte               highest byte address of the area (inclusive)
 //     .label                      name of the area
 //     .description                description of the area (optional)
-//     .height                     'small' | 'big' (drawing height, independent of real size)
 //     .type                       'used' | 'unused' | 'overlap'
 //
 // draw_mm() itself
 //   a) splits overlapping areas into non-overlapping segments (overlap => type 'overlap')
-//   b) fills the gaps between areas (type 'unused', label 'gap', height 'small')
+//   b) fills the gaps between areas (type 'unused', label 'gap')
 //   c) sorts the segments by ascending address
 // ===================================================================================
 
@@ -32,11 +31,8 @@ const svgNS = 'http://www.w3.org/2000/svg';
 // svgId:    id of the (empty) <svg> element in HTML
 // mm:       memoryMapStruct (see header of this file)
 // svgWidth: available width in px (e.g. width of a neighbor table)
-// view:     options selected by the user in HTML (checkboxes)
-//           .boundaryLines: true => horizontal line at start and end of each area (left, and right if sizes shown)
-//           .proportional:  true => area heights proportional to area size (smallest area defines scaling)
-//           .logarithmic:   true => area heights grow logarithmically with area size (never together with .proportional)
-//           .logHeightPerDoubling: scaling of logarithmic mode (px per doubling of size), overrides opt.logHeightPerDoubling
+// view:     options selected by the user in HTML
+//           .scalePercent:  scaling of area heights (0..100 %), overrides opt.scalePercent
 export function draw_mm(svgId, mm, svgWidth, view = {}) {
   // === Drawing options (user adjustable) =========================================
   const opt = {
@@ -54,17 +50,17 @@ export function draw_mm(svgId, mm, svgWidth, view = {}) {
     descriptionFontSize: 12,             // font size of description text
     spaceTitle2MemoryVertical: 12,       // vertical space between title and memory block
     spaceAddress2MemoryHorizontal: 6,    // horizontal space between address/size text and memory block
-    heightSmallPadding: 6,               // extra vertical space in 'small' areas besides the 2 address lines (see heightSmall below)
-    heightBig: 56,                       // height of 'big' areas
-    logHeightPerDoubling: 10,            // logarithmic mode: additional height (px) each time the area size doubles
+    heightMinPadding: 6,                 // extra vertical space in smallest area besides the 2 address lines (see heightMin below)
+    scalePercent: 20,                    // scaling of area heights: 0 = all areas have same height, 100 = proportional to area size (formula: see 'segment height' below)
     borderWidth: 1,                      // line width of the area rectangles
-    boundaryLineLength: 15,              // length of boundary lines left/right of block (clipped to available space) // use 80 for full length, 0 for no lines, or e.g. 20 for short lines
+    boundaryLines: true,                 // true: horizontal line at start and end of each area (left, and right if sizes shown)
+    boundaryLineLength: 15,              // length of boundary lines left/right of block (clipped to available space), e.g. 80 for full length
     boundaryLineWidth: 1,                // line width of boundary lines
     colorBoundaryLine: '#333333'       // color of boundary lines
   };
-  // height of 'small' areas (also height of smallest area if proportional):
+  // minimum area height = height of the smallest area:
   // calculated from font size, so that the 2 address lines (start/end address) always fit
-  opt.heightSmall = 2 * opt.textFontSize + opt.heightSmallPadding;
+  opt.heightMin = 2 * opt.textFontSize + opt.heightMinPadding;
   // ===============================================================================
 
   // get SVG element and remove old drawing
@@ -101,26 +97,38 @@ export function draw_mm(svgId, mm, svgWidth, view = {}) {
   // === vertical layout ===
   // [title][space][segment 1][segment 2]...
   const yMemTop = opt.titleFontSize + opt.spaceTitle2MemoryVertical; // y position of top edge of memory block
-  // segment height (3 modes, view.proportional and view.logarithmic are mutually exclusive):
-  // - default:                    from area property .height ('small'/'big')
-  // - proportional (linear):      h = heightSmall * ratio
-  // - logarithmic:                h = heightSmall + logHeightPerDoubling * log2(ratio)
-  //   ratio = segment size / smallest segment size (>= 1)
-  //   => the smallest segment (area or gap) is drawn with heightSmall in both scaled modes
+  // === segment height ===
+  //   h = heightMin * ratio ^ p
+  //
+  //   ratio = segment size / smallest segment size   (>= 1, segments incl. gaps)
+  //   p     = scalePercent / 100                     (0..1, value from HTML input field)
+  //
+  // = damped proportional height (power function):
+  // - p = 0:      ratio^0 = 1     => all segments have the same height (heightMin)
+  // - p = 1:      ratio^1 = ratio => height is proportional to segment size
+  // - 0 < p < 1:  large segments are compressed much more than small ones
+  // - Why a power function? On a logarithmic scale it scales the proportional height linearly:
+  //     log(h / heightMin) = p * log(ratio)
+  //   => doubling the segment size always multiplies the height by 2^p (p = 0.2: factor 1.15)
+  // Properties:
+  // - never higher than proportional, because ratio >= 1 and p <= 1       => ratio^p <= ratio
+  // - never smaller than heightMin, because ratio >= 1 and p >= 0         => ratio^p >= 1
+  //   (the 2 address lines always fit)
+  // - order is kept: a larger segment is never drawn smaller than a smaller one
+  //
+  // Example (heightMin = 34 px, smallest segment = 60 byte):
+  //   size        ratio   p = 0   p = 0.2   p = 1 (proportional)
+  //     60 byte     1.0   34 px     34 px     34 px
+  //    300 byte     5.0   34 px     47 px    170 px
+  //   8132 byte   135.5   34 px     91 px   4608 px
   const segSize = (s) => s.addrHighByte - s.addrLowByte + 1;
   const minSize = segments.length ? Math.min(...segments.map(segSize)) : 1;
-  // scaling of logarithmic mode: value from HTML input field (view), otherwise default from opt
-  const logHeightPerDoubling = Number.isFinite(view.logHeightPerDoubling) ? view.logHeightPerDoubling : opt.logHeightPerDoubling;
-  let segHeight;
-  if (view.logarithmic) {
-    segHeight = (s) => opt.heightSmall + logHeightPerDoubling * Math.log2(segSize(s) / minSize);
-  } else if (view.proportional) {
-    segHeight = (s) => segSize(s) / minSize * opt.heightSmall;
-  } else {
-    segHeight = (s) => (s.height === 'big' ? opt.heightBig : opt.heightSmall);
-  }
+  // scaling: value from HTML input field (view), otherwise default from opt
+  const scalePercent = Number.isFinite(view.scalePercent) ? view.scalePercent : opt.scalePercent;
+  const scaleExponent = Math.min(100, Math.max(0, scalePercent)) / 100;
+  const segHeight = (s) => opt.heightMin * (segSize(s) / minSize) ** scaleExponent;
   const memH = segments.reduce((sum, s) => sum + segHeight(s), 0); // total height of memory block
-  const totalH = yMemTop + Math.max(memH, opt.heightSmall) + opt.borderWidth; // + border: bottom line fully visible
+  const totalH = yMemTop + Math.max(memH, opt.heightMin) + opt.borderWidth; // + border: bottom line fully visible
 
   // set SVG size (width/height attributes are also used by the download function)
   svg.setAttribute('width', totalW);
@@ -165,7 +173,7 @@ export function draw_mm(svgId, mm, svgWidth, view = {}) {
 
   // nothing to draw: print a hint instead of the memory block
   if (segments.length === 0) {
-    addText(xMem + memW / 2, yMemTop + opt.heightSmall / 2, 'No memory areas', { anchor: 'middle', baseline: 'central' });
+    addText(xMem + memW / 2, yMemTop + opt.heightMin / 2, 'No memory areas', { anchor: 'middle', baseline: 'central' });
     return;
   }
 
@@ -198,7 +206,7 @@ export function draw_mm(svgId, mm, svgWidth, view = {}) {
 
     // boundary lines: start and end of area, left of block (and right if area size is shown)
     // => helps to see which start and end address belong together
-    if (view.boundaryLines) {
+    if (opt.boundaryLines) {
       const lenLeft = Math.min(opt.boundaryLineLength, xMem);                    // clip to space left of block
       const lenRight = Math.min(opt.boundaryLineLength, totalW - (xMem + memW)); // clip to space right of block
       for (const yLine of [y, y + h]) {
@@ -247,8 +255,8 @@ export function draw_mm(svgId, mm, svgWidth, view = {}) {
 //   .notUsable   optional: true => area that cannot be used (e.g. XS_CAN rest of 64 byte block)
 // - entries (incl. names and descriptions) are created by the CAN module code
 // - this function only builds the structure and assigns the drawing properties:
-//   * normal entries:            type 'used',   height 'big'
-//   * entries with .notUsable:   type 'unused', height 'small'
+//   * normal entries:            type 'used'
+//   * entries with .notUsable:   type 'unused'
 // - entries with undefined or invalid addresses (ea < sa) are skipped
 // - gaps and overlaps are NOT added here, draw_mm() determines them
 // title:     headline of the drawing, e.g. 'LMEM (CTM)'
@@ -274,7 +282,6 @@ export function buildMemoryMapStruct(title, fileName, addrWidth, entries) {
       addrLowByte: sa, addrHighByte: ea,
       label: e.name,                         // name of the entry
       description: e.description || '',      // description of the entry
-      height: e.notUsable ? 'small' : 'big', // drawing height (if not proportional/logarithmic)
       type: e.notUsable ? 'unused' : 'used'  // used = colored, unused = gray, overlap = red
     });
   }
@@ -316,18 +323,17 @@ function buildSegments(areas) {
     let seg;
     if (cover.length === 0) {
       // no area => gap
-      seg = { label: 'gap', description: '', type: 'unused', height: 'small' };
+      seg = { label: 'gap', description: '', type: 'unused' };
     } else if (cover.length === 1) {
       // exactly 1 area => take properties of this area
       const a = cover[0];
-      seg = { label: a.label, description: a.description || '', type: a.type || 'used', height: a.height || 'big' };
+      seg = { label: a.label, description: a.description || '', type: a.type || 'used' };
     } else {
       // more than 1 area => overlap, label lists all overlapping areas
       seg = {
         label: cover.map(a => a.label).join(' / '),
         description: 'ERROR: overlapping areas',
-        type: 'overlap',
-        height: cover.some(a => a.height === 'big') ? 'big' : 'small'
+        type: 'overlap'
       };
     }
     seg.addrLowByte = lo;

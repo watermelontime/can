@@ -62,7 +62,7 @@ let compactConfigMode = false; // false = normal view (view1), true = config vie
 let compactCurrentModule = 'CAN';
 
 // Application version shown next to the page title
-const APP_VERSION = 'V1.1.2';
+const APP_VERSION = 'V1.2.0';
 
 // initialize report verbosity object
 const reportVerbosity = {
@@ -182,41 +182,20 @@ function initEventListeners() {
   document.getElementById('downloadBTsvg').addEventListener('click', (e) => { e.preventDefault(); downloadBTcombined('svg'); });
   document.getElementById('downloadBTpng').addEventListener('click', (e) => { e.preventDefault(); downloadBTcombined('png'); });
 
-  // Memory Map view options (checkboxes + scaling field below "Memory Map" headline)
-  // - 'proportional' and 'logarithmic' are mutually exclusive (none or one of them can be checked)
-  // - scaling field (logHeightPerDoubling) with +/- buttons, range MM_LOG_SCALE_MIN..MAX, step MM_LOG_SCALE_STEP
+  // Memory Map view options (scaling field below "Memory Map" headline)
+  // - scaling field (scalePercent) with +/- buttons, range MM_SCALE_MIN..MAX, step MM_SCALE_STEP
   // - any change redraws the memory maps of the current reg object (no new register processing needed)
-  const cbMmProportional = document.getElementById('par_mm_proportional');
-  const cbMmLogarithmic = document.getElementById('par_mm_logarithmic');
-  const inMmLogScale = document.getElementById('par_mm_logScale');
+  const inMmScale = document.getElementById('par_mm_scale');
   const redrawMemoryMaps = () => displayMemoryMaps(reg, document.getElementById('BitTimingTable').offsetWidth);
 
-  // scaling field (incl. +/- buttons) is only visible if 'logarithmic' is checked
-  const mmLogScaleGroup = document.getElementById('par_mm_logScaleGroup');
-  const updateMmLogScaleVisibility = () => { mmLogScaleGroup.hidden = !cbMmLogarithmic.checked; };
-  updateMmLogScaleVisibility(); // initial state (browser may restore checkbox states on reload)
-
-  // mutual exclusion: checking one of them unchecks the other one
-  cbMmProportional.addEventListener('change', () => {
-    if (cbMmProportional.checked) cbMmLogarithmic.checked = false; // setting .checked fires no 'change' event
-    updateMmLogScaleVisibility();
-  });
-  cbMmLogarithmic.addEventListener('change', () => {
-    if (cbMmLogarithmic.checked) cbMmProportional.checked = false;
-    updateMmLogScaleVisibility();
-  });
-  for (const id of ['par_mm_boundaryLines', 'par_mm_proportional', 'par_mm_logarithmic']) {
-    document.getElementById(id).addEventListener('change', redrawMemoryMaps);
-  }
-
   // scaling field: clamp value to range, then redraw
-  const setMmLogScale = (value) => {
-    inMmLogScale.value = clampMmLogScale(value);
+  const setMmScale = (value) => {
+    inMmScale.value = clampMmScale(value);
     redrawMemoryMaps();
   };
-  document.getElementById('par_mm_logScaleMinus').addEventListener('click', () => setMmLogScale(clampMmLogScale(inMmLogScale.value) - MM_LOG_SCALE_STEP));
-  document.getElementById('par_mm_logScalePlus').addEventListener('click', () => setMmLogScale(clampMmLogScale(inMmLogScale.value) + MM_LOG_SCALE_STEP));
-  inMmLogScale.addEventListener('change', () => setMmLogScale(inMmLogScale.value)); // value typed in by user
+  document.getElementById('par_mm_scaleMinus').addEventListener('click', () => setMmScale(clampMmScale(inMmScale.value) - MM_SCALE_STEP));
+  document.getElementById('par_mm_scalePlus').addEventListener('click', () => setMmScale(clampMmScale(inMmScale.value) + MM_SCALE_STEP));
+  inMmScale.addEventListener('change', () => setMmScale(inMmScale.value)); // value typed in by user
 
   // HTML CLK_FREQ INPUT: Add event listener for the CAN clock frequency input field
   const clkFreqHtmlField = document.getElementById('par_clk_freq');
@@ -809,7 +788,7 @@ function displaySVGs(reg) {
     draw_svg.drawErrorMessage(
       'DrawingBTFDdata',
       'FD Data Phase',
-      'No data or ES=OFF or TMS=ON',
+      'No data or FD disabled', // disabled means: ES=OFF or TMS=ON or FDOE=0
       svgWidth,
       svgHeight
     );
@@ -847,7 +826,7 @@ function displaySVGs(reg) {
     draw_svg.drawErrorMessage(
       'DrawingBTXLdata',
       'XL Data Phase',
-      'No data',
+      'No data or XL disabled', // disabled means: XLOE=0
       svgWidth,
       svgHeight
     );
@@ -874,7 +853,7 @@ function displaySVGs(reg) {
     draw_svg.drawErrorMessage(
       'DrawingBTXLdataPWM',
       'XL Data Phase PWM symbols',
-      'No data or TMS = off',
+      'No data or TMS disabled', // disabled means: TMS=0
       svgWidth,
       svgHeight
     );
@@ -888,17 +867,17 @@ function displaySVGs(reg) {
 }
 
 // ===================================================================================
-// Memory Map: limits of scaling field for logarithmic mode (px per doubling of area size)
-const MM_LOG_SCALE_MIN = 10;
-const MM_LOG_SCALE_MAX = 1000;
-const MM_LOG_SCALE_STEP = 10;  // step of +/- buttons
-const MM_LOG_SCALE_DEFAULT = 10; // used if field contains no number
+// Memory Map: limits of scaling field (in %, 0 = all areas same height, 100 = proportional)
+const MM_SCALE_MIN = 0;
+const MM_SCALE_MAX = 100;
+const MM_SCALE_STEP = 5;   // step of +/- buttons
+const MM_SCALE_DEFAULT = 20; // used if field contains no number
 
-// clamp value of scaling field to MM_LOG_SCALE_MIN..MAX (non-numbers => default)
-function clampMmLogScale(value) {
+// clamp value of scaling field to MM_SCALE_MIN..MAX (non-numbers => default)
+function clampMmScale(value) {
   const v = parseFloat(value);
-  if (!Number.isFinite(v)) return MM_LOG_SCALE_DEFAULT;
-  return Math.min(MM_LOG_SCALE_MAX, Math.max(MM_LOG_SCALE_MIN, v));
+  if (!Number.isFinite(v)) return MM_SCALE_DEFAULT;
+  return Math.min(MM_SCALE_MAX, Math.max(MM_SCALE_MIN, v));
 }
 
 // ===================================================================================
@@ -915,16 +894,10 @@ function displayMemoryMaps(reg, svgWidth) {
   const maps = (reg.general && Array.isArray(reg.general.memoryMaps)) ? reg.general.memoryMaps : [];
   section.hidden = (maps.length === 0);
 
-  // user selected view options (checkboxes below "Memory Map" headline)
-  const cbBoundary = document.getElementById('par_mm_boundaryLines');
-  const cbProportional = document.getElementById('par_mm_proportional');
-  const cbLogarithmic = document.getElementById('par_mm_logarithmic');
-  const inLogScale = document.getElementById('par_mm_logScale');
+  // user selected view options (scaling field below "Memory Map" headline)
+  const inScale = document.getElementById('par_mm_scale');
   const view = {
-    boundaryLines: cbBoundary ? cbBoundary.checked : true,
-    proportional: cbProportional ? cbProportional.checked : false,
-    logarithmic: cbLogarithmic ? cbLogarithmic.checked : false, // never together with proportional (see event listeners)
-    logHeightPerDoubling: inLogScale ? clampMmLogScale(inLogScale.value) : undefined // undefined => default of draw_mm()
+    scalePercent: inScale ? clampMmScale(inScale.value) : undefined // undefined => default of draw_mm()
   };
 
   maps.forEach((mm, i) => {

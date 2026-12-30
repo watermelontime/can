@@ -27,7 +27,7 @@ export async function downloadEvaluationReport({ canIpModule, reportHtml, compac
   try {
     const [globalRes, localRes] = await Promise.all([
       fetch('../styles.css', { cache: 'no-cache' }),
-      fetch('style_reg_eval.css', { cache: 'no-cache' })
+      fetch('style_reg.css', { cache: 'no-cache' })
     ]);
     const [globalCss, localCss] = await Promise.all([globalRes.text(), localRes.text()]);
     cssText = `${globalCss}\n${localCss}`;
@@ -157,7 +157,7 @@ function buildResponsiveContainer(reportHtml, compactViewHtml) {
   }
 
   // Remove interactive controls that have no function in a static export
-  ['loadRegisterValuesExampleButton', 'processRegisterValuesButton', 'downloadReportLink']
+  ['loadRegisterValuesExampleButton', 'processRegisterValuesButton', 'downloadReportLink', 'par_mm_scaleGroup']
     .forEach(id => {
       const el = clone.querySelector('#' + id);
       if (el) el.remove();
@@ -174,9 +174,8 @@ function buildResponsiveContainer(reportHtml, compactViewHtml) {
     p.hidden = p.dataset.reportTabpanel !== 'normal';
   });
 
-  // Remove the bit-timing SVG/PNG download links (JS-only, non-functional when static)
-  const btDownloads = clone.querySelector('.download-links');
-  if (btDownloads) btDownloads.remove();
+  // Remove all SVG/PNG download links (bit timing + memory maps; JS-only, non-functional when static)
+  clone.querySelectorAll('.download-links').forEach(el => el.remove());
 
   // Insert the full report (all severities) so the filter checkboxes can show/hide lines
   const reportPre = clone.querySelector('#reportTextArea');

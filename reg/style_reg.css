@@ -1,5 +1,5 @@
 /* ===================================================================================
-   style_reg_eval.css
+   style_reg.css
    Styles used ONLY by the CAN Register Evaluator (reg_eval).
    Loaded in addition to the shared global ../styles.css.
    Keep shared layout / form / header / modal styles in ../styles.css.
@@ -326,9 +326,9 @@
   color: #888;
 }
 
-/* Memory Map: scaling field (logarithmic mode) with +/- buttons */
+/* Memory Map: scaling field with +/- buttons */
 .mm-scale-input {
-  width: 4.5em;
+  width: 3.5em;
   font-size: 0.9em;
   text-align: right;
 }
